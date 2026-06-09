@@ -1,21 +1,17 @@
 package com.hmdp.service.impl;
 
-import cn.hutool.core.bean.BeanUtil;
-import cn.hutool.core.util.BooleanUtil;
 import cn.hutool.core.util.StrUtil;
-import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.dto.Result;
 import com.hmdp.entity.Shop;
 import com.hmdp.mapper.ShopMapper;
 import com.hmdp.service.IShopService;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.utils.CacheClient;
-import com.hmdp.utils.RedisConstants;
+import com.hmdp.utils.RedisBloomFilter;
 import com.hmdp.utils.RedisData;
 import com.hmdp.utils.SystemConstants;
-import org.springframework.dao.IncorrectResultSizeDataAccessException;
 import org.springframework.data.geo.Distance;
 import org.springframework.data.geo.GeoResult;
 import org.springframework.data.geo.GeoResults;
@@ -25,275 +21,202 @@ import org.springframework.data.redis.domain.geo.GeoReference;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import javax.annotation.Generated;
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
-import java.util.*;
-import java.util.concurrent.Executor;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.LongStream;
 
-import static com.hmdp.utils.RedisConstants.*;
+import static com.hmdp.utils.RedisConstants.CACHE_SHOP_KEY;
+import static com.hmdp.utils.RedisConstants.CACHE_SHOP_TTL;
+import static com.hmdp.utils.RedisConstants.SHOP_GEO_KEY;
 
 /**
- * <p>
- *  服务实现类
- * </p>
+ * 店铺业务服务。
  *
- * @author 虎哥
- * @since 2021-12-22
+ * <p>缓存相关的核心调用链为：
+ *
+ * <pre>
+ * ShopController
+ *   -> ShopServiceImpl.queryById
+ *   -> RedisBloomFilter
+ *   -> CacheClient
+ *   -> Caffeine / Redis / MySQL
+ * </pre>
  */
 @Service
-public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IShopService {
+public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop>
+        implements IShopService {
 
+    /**
+     * Redis GEO 查询和缓存预热工具使用的 Redis 客户端。
+     */
     @Resource
     private StringRedisTemplate stringRedisTemplate;
 
+    /**
+     * 封装 Caffeine、Redis、逻辑过期和缓存重建的两级缓存客户端。
+     */
     @Resource
-    private CacheClient clientClient;
+    private CacheClient cacheClient;
+
+    /**
+     * 店铺 ID 布隆过滤器，用于在查询缓存之前拦截一定不存在的 ID。
+     */
+    @Resource
+    private RedisBloomFilter redisBloomFilter;
+
+    /**
+     * 根据 ID 查询店铺详情。
+     *
+     * <p>防护顺序：
+     *
+     * <ol>
+     *   <li>Bloom Filter 拦截一定不存在的 ID，解决大部分缓存穿透。</li>
+     *   <li>CacheClient 查询 Caffeine 和 Redis。</li>
+     *   <li>缓存未命中时使用 {@code this::getById} 回源 MySQL。</li>
+     *   <li>热点数据逻辑过期时返回旧值并异步重建，解决缓存击穿。</li>
+     * </ol>
+     */
     @Override
-    public Result queryById(Long id){
-        /*缓存穿透
-        //Shop shop = queryWithPassThrough(id);
-        //Shop shop = clientClient
-               // .queryWithPassThrough(RedisConstants.CACHE_SHOP_KEY, id, Shop.class, this::getById, RedisConstants.CACHE_SHOP_TTL, TimeUnit.MINUTES);
+    public Result queryById(Long id) {
+        if (!redisBloomFilter.mightContainShop(id)) {
+            return Result.fail("店铺不存在！");
+        }
 
-        //互斥锁解决缓存击穿
-//        Shop shop = queryWithMutex(id);
-//        if(shop==null){
-//            return Result.fail("店铺不存在！");
-//        }
-         */
+        Shop shop = cacheClient.queryWithLogicalExpire(
+                CACHE_SHOP_KEY,
+                id,
+                Shop.class,
+                this::getById,
+                CACHE_SHOP_TTL,
+                TimeUnit.MINUTES);
 
-        //用逻辑过期解决缓存击穿
-        // Shop shop = queryWithLogicalExpire(id);
-        Shop shop = clientClient.
-                queryWithLogicalExpire(CACHE_SHOP_KEY, id, Shop.class, this::getById, CACHE_SHOP_TTL, TimeUnit.MINUTES);
-        if(shop==null){
-
+        if (shop == null) {
             return Result.fail("店铺不存在！");
         }
         return Result.ok(shop);
-
     }
 
-    private static final ExecutorService CACHE_REBUILD_EXECUTOR= Executors.newFixedThreadPool(10);
-      /*   public Shop queryWithLogicalExpire(Long id)   {
-//        //1.尝试从Redis查询商铺缓存
-//        String shopJson = stringRedisTemplate.opsForValue().get(RedisConstants.CACHE_SHOP_KEY + id);
-//        //2.判断缓存是否存在
-//        if(StrUtil.isBlank(shopJson)) { //判断字符串既不为null，也不是空字符串(""),且也不是空白字符
-//            //3.不存在，返回商铺信息
-//            return null;
-//
-//        }
-//
-//        //4.存在，将json反序列化为对象
-//        RedisData redisData = JSONUtil.toBean(shopJson, RedisData.class);
-//        Shop shop = JSONUtil.toBean((JSONObject) redisData.getData(), Shop.class);
-//        LocalDateTime expireTime = redisData.getExpireTime();
-//        //5.判断是否过期
-//        if(expireTime.isAfter(LocalDateTime.now())) {
-//            //5.1.未过期，直接返回店铺信息
-//            return shop;
-//        }
-//        //5.2.已过期，需要返回缓存重建
-//        //6.缓存重建
-//        //6.1.获取互斥锁
-//        String lockKey=RedisConstants.LOCK_SHOP_KEY+id;
-//        boolean isLock = tryLock(lockKey);
-//        //6.2.判断是否获取锁成功
-//        if(isLock){
-//            //  6.3.成功，开启独立线程实现缓存重建
-//            CACHE_REBUILD_EXECUTOR.submit(()->{
-//                try {
-//                    //重建缓存
-//                    this.saveShop2Redis(id,20L);
-//                } catch (Exception e) {
-//                    throw new RuntimeException(e);
-//                }finally {
-//                    //释放锁
-//                    unLock(lockKey);
-//                }
-//            });
-//
-//        }
-//
-//        //6.4.返回过期的商铺信息
-//        return shop;
-//
-//    }
     /**
-     * 互斥锁解决缓存穿透
-     * @param id
-     * @return
-     * @throws InterruptedException
+     * 手动预热单个店铺的逻辑过期缓存。
+     *
+     * <p>该方法主要由数据初始化测试使用。正常在线查询会由 CacheClient 自动完成回源和写入。
+     *
+     * @param id            店铺 ID
+     * @param expireSeconds 逻辑过期秒数
      */
-    /* public Shop queryWithMutex(Long id) throws InterruptedException {
-        //1.尝试从Redis查询商铺缓存
-        String shopJson = stringRedisTemplate.opsForValue().get(RedisConstants.CACHE_SHOP_KEY + id);
-        //2.判断缓存是否存在
-        if(StrUtil.isNotBlank(shopJson)) { //判断字符串既不为null，也不是空字符串(""),且也不是空白字符
-            //3.存在，返回商铺信息
-            return JSONUtil.toBean(shopJson, Shop.class);
-
-        }
-        //判断是否为空值
-        if(shopJson!=null){
-            return null;
-        }
-        //4.实现缓存重建
-        //4.1获取互斥锁
-        String lockKey="lock:shop:"+id;
-        Shop shop=null;
-        try {
-            boolean isLock = tryLock(lockKey);
-            //4.2判断是否获取成功
-            if(!isLock) {
-                //4.3失败，则休眠重试
-               Thread.sleep(50);
-                return queryWithMutex(id);
-            }
-
-            //4.4.成功，根据id查询数据库
-            shop = getById(id);
-            //模拟重建的延迟
-            Thread.sleep(200);
-            //5.判断数据库中是否存在
-            if(shop==null){
-                //6.不存在，返回错误状态码
-                stringRedisTemplate.opsForValue().set(RedisConstants.CACHE_SHOP_KEY+id,"",RedisConstants.CACHE_NULL_TTL,TimeUnit.MINUTES);
-                return null;
-            }
-            //7.存在，写入redis，返回商铺信息
-            String newShopJson = JSONUtil.toJsonStr(shop);
-            stringRedisTemplate.opsForValue().set(RedisConstants.CACHE_SHOP_KEY+id,newShopJson,RedisConstants.CACHE_SHOP_TTL, TimeUnit.MINUTES);
-        } catch (InterruptedException e) {
-            throw new RuntimeException(e);
-        }finally {
-            unLock(lockKey);
-        }
-
-        //9.返回
-        return shop;
-
-    }*/
-    /**
-     * 缓存穿透
-     * @param id
-     * @return
-     */
-    /*
-//        //1.尝试从Redis查询商铺缓存
-//        String shopJson = stringRedisTemplate.opsForValue().get(RedisConstants.CACHE_SHOP_KEY + id);
-//        //2.判断缓存是否存在
-//        if(StrUtil.isNotBlank(shopJson)) { //判断字符串既不为null，也不是空字符串(""),且也不是空白字符
-//            //3.存在，返回商铺信息
-//            return JSONUtil.toBean(shopJson, Shop.class);
-//
-//        }
-//        //判断是否为空值
-//        if(shopJson!=null){
-//            return null;
-//        }
-//        //4.不存在，根据id查询数据库
-//        Shop shop = getById(id);
-//        //5.判断数据库中是否存在
-//        if(shop==null){
-//            //6.不存在，返回错误状态码
-//            stringRedisTemplate.opsForValue().set(RedisConstants.CACHE_SHOP_KEY+id,"",RedisConstants.CACHE_NULL_TTL,TimeUnit.MINUTES);
-//            return null;
-//        }
-//        //7.存在，写入redis，返回商铺信息
-//        String newShopJson = JSONUtil.toJsonStr(shop);
-//        stringRedisTemplate.opsForValue().set(RedisConstants.CACHE_SHOP_KEY+id,newShopJson,RedisConstants.CACHE_SHOP_TTL, TimeUnit.MINUTES);
-//
-//        return shop;
-//
-//    }
-
-     */
-
-
-    public void saveShop2Redis(Long id,Long expireSeconds) throws InterruptedException {
-        //1.查询店铺数据
+    public void saveShop2Redis(Long id, Long expireSeconds)
+            throws InterruptedException {
         Shop shop = getById(id);
+
+        // 保留原项目中的延迟，用于学习和测试缓存重建期间的并发行为。
         Thread.sleep(200);
-        //2.封装成逻辑过期
+
         RedisData redisData = new RedisData();
         redisData.setData(shop);
-        redisData.setExpireTime(LocalDateTime.now().plusSeconds(expireSeconds));
-        //3.写入Redis
-        stringRedisTemplate.opsForValue().set(CACHE_SHOP_KEY+id,JSONUtil.toJsonStr(redisData));
+        redisData.setExpireTime(
+                LocalDateTime.now().plusSeconds(expireSeconds));
+
+        stringRedisTemplate.opsForValue().set(
+                CACHE_SHOP_KEY + id,
+                JSONUtil.toJsonStr(redisData));
     }
 
+    /**
+     * 更新店铺并删除两级缓存。
+     *
+     * <p>这里使用 Cache Aside 写策略：
+     *
+     * <ol>
+     *   <li>先更新 MySQL，让数据库成为最新数据源。</li>
+     *   <li>再删除 Caffeine 和 Redis，不直接修改缓存。</li>
+     *   <li>下一次查询从 MySQL 读取最新数据并重新建立缓存。</li>
+     * </ol>
+     *
+     * <p>这种方案提供最终一致性，适合店铺信息这类允许短暂旧读的业务。
+     */
     @Override
     @Transactional
     public Result update(Shop shop) {
         Long id = shop.getId();
-        if(id==null){
-            return Result.fail("店铺id不能为空");
+        if (id == null) {
+            return Result.fail("店铺 ID 不能为空");
         }
-        //1.先修改数据库
+
         updateById(shop);
-        //2.删除缓存
-        stringRedisTemplate.delete(CACHE_SHOP_KEY+shop.getId());
+        cacheClient.invalidate(CACHE_SHOP_KEY + id);
         return Result.ok();
     }
 
+    /**
+     * 按类型查询店铺。
+     *
+     * <p>未传坐标时使用 MySQL 普通分页；传入坐标时使用 Redis GEO 查询 5 公里内店铺，
+     * 再从 MySQL 批量读取完整店铺信息。
+     */
     @Override
-    public Result queryShopByType(Integer typeId, Integer current, Double x, Double y) {
-        //1.是否根据坐标查询
-        if(x==null||y==null){
-            //不需要坐标查询，该数据库查询
+    public Result queryShopByType(
+            Integer typeId,
+            Integer current,
+            Double x,
+            Double y) {
+        if (x == null || y == null) {
             Page<Shop> page = query()
                     .eq("type_id", typeId)
-                    .page(new Page<>(current, SystemConstants.DEFAULT_PAGE_SIZE));
+                    .page(new Page<>(
+                            current,
+                            SystemConstants.DEFAULT_PAGE_SIZE));
             return Result.ok(page.getRecords());
         }
-        //2.计算分页参数
-        int from=(current-1)*SystemConstants.DEFAULT_PAGE_SIZE;
-        int end=current*SystemConstants.DEFAULT_PAGE_SIZE;
 
-        //3.查询redis，按照距离排序，分页。结果：shopId,distance
+        int from = (current - 1) * SystemConstants.DEFAULT_PAGE_SIZE;
+        int end = current * SystemConstants.DEFAULT_PAGE_SIZE;
         String key = SHOP_GEO_KEY + typeId;
-        //在 Redis 中按地理坐标（x, y）查询距离当前用户位置 5000 米内的商店
-        GeoResults<RedisGeoCommands.GeoLocation<String>> results = stringRedisTemplate.opsForGeo()
-                .search(
-                        key,
-                        GeoReference.fromCoordinate(x, y),
-                        new Distance(5000),
-                        RedisGeoCommands.GeoSearchCommandArgs.newGeoSearchArgs().includeDistance().limit(end)
-                );
-        if(results==null){
+
+        GeoResults<RedisGeoCommands.GeoLocation<String>> results =
+                stringRedisTemplate.opsForGeo().search(
+                        key,                              // Redis Key：shop:geo:{typeId}
+                        GeoReference.fromCoordinate(x, y),// 查询中心的经纬度
+                        new Distance(5000),               // 搜索半径：5000 米
+                        RedisGeoCommands.GeoSearchCommandArgs
+                                .newGeoSearchArgs()
+                                .includeDistance()         // 返回店铺与中心点的距离
+                                .limit(end));              // 最多返回 end 条
+
+        if (results == null) {
             return Result.ok(Collections.emptyList());
         }
-        //4.解析出id
-        List<GeoResult<RedisGeoCommands.GeoLocation<String>>> list = results.getContent();
-        if(list.size()<=from){
+
+        List<GeoResult<RedisGeoCommands.GeoLocation<String>>> geoResults =
+                results.getContent();
+        if (geoResults.size() <= from) {
             return Result.ok(Collections.emptyList());
         }
-        //4.1.截取从from到end部分  跳过前 from 个结果，实现分页
-        List<Long> ids=new ArrayList<>(list.size());
-        Map<String,Distance> distanceMap=new HashMap<>(list.size());
-        list.stream().skip(from).forEach(result->{
-            //4.2.获取店铺id
-            String shopIdStr=result.getContent().getName();
-            ids.add(Long.valueOf(shopIdStr));
-            //4.3.获取距离
-            Distance distance = result.getDistance();
-            distanceMap.put(shopIdStr,distance);
+
+        List<Long> ids = new ArrayList<>(geoResults.size());
+        Map<String, Distance> distanceMap = new HashMap<>(geoResults.size());
+
+        geoResults.stream().skip(from).forEach(result -> {
+            String shopId = result.getContent().getName();
+            ids.add(Long.valueOf(shopId));
+            distanceMap.put(shopId, result.getDistance());
         });
-        //5.根据id查询shop
+
+        // FIELD 函数保持 MySQL 返回顺序与 Redis GEO 的距离顺序一致。
         String idStr = StrUtil.join(",", ids);
         List<Shop> shops = query()
-                .in("id", ids).last("order by field(id," + idStr + ")").list();
+                .in("id", ids)
+                .last("order by field(id," + idStr + ")")
+                .list();
+
         for (Shop shop : shops) {
-            shop.setDistance(distanceMap.get(shop.getId().toString()).getValue());
+            Distance distance = distanceMap.get(shop.getId().toString());
+            shop.setDistance(distance.getValue());
         }
-        //6.返回
         return Result.ok(shops);
     }
 }
