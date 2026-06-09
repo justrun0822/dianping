@@ -10,6 +10,7 @@ import com.hmdp.service.IUserService;
 import lombok.Builder;
 import lombok.SneakyThrows;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -32,6 +33,7 @@ import java.util.stream.Collectors;
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@Disabled("Load-test token generator; run manually with the full infrastructure")
 class VoucherOrderControllerTest {
 
     @Resource

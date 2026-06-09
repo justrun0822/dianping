@@ -2,66 +2,50 @@ package com.hmdp.listener;
 
 import cn.hutool.json.JSONUtil;
 import com.hmdp.entity.VoucherOrder;
-import com.hmdp.service.impl.SeckillVoucherServiceImpl;
-import com.hmdp.service.impl.VoucherOrderServiceImpl;
+import com.hmdp.service.IVoucherOrderService;
 import com.rabbitmq.client.Channel;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.stereotype.Component;
 
 import javax.annotation.Resource;
+import java.nio.charset.StandardCharsets;
 
-@Component
-@RequiredArgsConstructor
 @Slf4j
+@Component
 public class SeckillVoucherListener {
 
     @Resource
-    SeckillVoucherServiceImpl seckillVoucherService;
-    @Resource
-    VoucherOrderServiceImpl voucherOrderService;
-    /**
-     * sheng  消费者1
-     * @param message
-     * @param channel
-     * @throws Exception
-     */
-    @RabbitListener(queues = "QA")
-    public void receivedA(Message message, Channel channel)throws Exception{
-        String msg=new String(message.getBody());
-        log.info("正常队列:");
-        VoucherOrder voucherOrder = JSONUtil.toBean(msg, VoucherOrder.class);
-        log.info(voucherOrder.toString());
-        voucherOrderService.save(voucherOrder);//保存到数据库
-        //数据库秒杀库存减一
-        Long voucherId=voucherOrder.getVoucherId();
-        seckillVoucherService.update()
-                .setSql("stock = stock - 1") // set stock = stock - 1
-                .eq("voucher_id", voucherId).gt("stock", 0) // where id = ? and stock > 0
-                .update();
+    private IVoucherOrderService voucherOrderService;
 
+    @RabbitListener(queues = "QA")
+    public void handleOrder(Message message, Channel channel) throws Exception {
+        long deliveryTag = message.getMessageProperties().getDeliveryTag();
+        try {
+            String body = new String(message.getBody(), StandardCharsets.UTF_8);
+            VoucherOrder voucherOrder = JSONUtil.toBean(body, VoucherOrder.class);
+            voucherOrderService.createVoucherOrder(voucherOrder);
+            channel.basicAck(deliveryTag, false);
+        } catch (Exception e) {
+            log.error("Failed to create voucher order, message routed to dead-letter queue", e);
+            channel.basicReject(deliveryTag, false);
+        }
     }
 
-    /**
-     * sheng  消费者2
-     * @param message
-     * @throws Exception
-     */
     @RabbitListener(queues = "QD")
-    public void receivedD(Message message)throws Exception{
-        log.info("死信队列:");
-        String msg=new String(message.getBody());
-        VoucherOrder voucherOrder = JSONUtil.toBean(msg, VoucherOrder.class);
-        log.info(voucherOrder.toString());
-        voucherOrderService.save(voucherOrder);
-
-        Long voucherId=voucherOrder.getVoucherId();
-        seckillVoucherService.update()
-                .setSql("stock = stock - 1") // set stock = stock - 1
-                .eq("voucher_id", voucherId).gt("stock", 0) // where id = ? and stock > 0
-                .update();
-
+    public void handleDeadLetter(Message message, Channel channel) throws Exception {
+        long deliveryTag = message.getMessageProperties().getDeliveryTag();
+        String body = new String(message.getBody(), StandardCharsets.UTF_8);
+        try {
+            VoucherOrder voucherOrder = JSONUtil.toBean(body, VoucherOrder.class);
+            voucherOrderService.cancelReservation(voucherOrder);
+            log.error("Voucher order entered dead-letter queue and reservation was rolled back: {}",
+                    body);
+            channel.basicAck(deliveryTag, false);
+        } catch (Exception e) {
+            log.error("Failed to compensate dead-letter voucher order: {}", body, e);
+            channel.basicNack(deliveryTag, false, true);
+        }
     }
 }
