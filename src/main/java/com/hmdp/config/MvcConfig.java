@@ -25,7 +25,12 @@ public class MvcConfig implements WebMvcConfigurer {
                         "/user/code",
                         "/shop/**",
                         "/shop-type/**",
-                        "/blog/hot"
+                        "/blog/hot",
+                        "/swagger-resources/**",
+                        "/webjars/**",
+                        "/v2/api-docs",
+                        "/swagger-ui.html",
+                        "/doc.html"
                 ).order(1);
         //token刷新的拦截器
         registry.addInterceptor(new RefreshTokenInterceptor(stringRedisTemplate))
