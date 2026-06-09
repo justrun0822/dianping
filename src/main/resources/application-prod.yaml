@@ -1,0 +1,12 @@
+spring:
+  rabbitmq:
+    host: ${RABBITMQ_HOST:rabbitmq}
+  datasource:
+    url: ${MYSQL_URL:jdbc:mysql://mysql:3306/dingping?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true}
+  redis:
+    host: ${REDIS_HOST:redis}
+    port: ${REDIS_PORT:6379}
+
+hmdp:
+  redisson:
+    addresses: ${REDISSON_ADDRESSES:redis://${REDIS_HOST:redis}:${REDIS_PORT:6379}}

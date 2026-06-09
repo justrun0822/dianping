@@ -3,8 +3,11 @@ services:
     image: mysql:8.0
     container_name: dianping-mysql
     restart: always
+    ports:
+      # 宿主机 3306 可能存在本地 MySQL，本项目 IDEA 开发使用 3307。
+      - "3307:3306"
     environment:
-      MYSQL_ROOT_PASSWORD: 290390
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-290390}
       MYSQL_DATABASE: dingping
       TZ: Asia/Shanghai
     command:
@@ -19,6 +22,9 @@ services:
     image: redis:6.2
     container_name: dianping-redis
     restart: always
+    ports:
+      # 宿主机 6379 已被其他项目占用，本项目本地开发统一使用 6380。
+      - "6380:6379"
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis-data:/data
@@ -31,8 +37,8 @@ services:
       - "5672:5672"
       - "15672:15672"
     environment:
-      RABBITMQ_DEFAULT_USER: guest
-      RABBITMQ_DEFAULT_PASS: guest
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
       TZ: Asia/Shanghai
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
@@ -51,6 +57,10 @@ services:
       - "8081:8081"
     environment:
       SPRING_PROFILES_ACTIVE: prod
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-290390}
+      RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      REDISSON_ADDRESSES: ${REDISSON_ADDRESSES:-redis://redis:6379}
       TZ: Asia/Shanghai
 
   frontend:

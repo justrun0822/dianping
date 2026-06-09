@@ -2,20 +2,29 @@ server:
   port: 8081
 spring:
   rabbitmq:
-    host: rabbitmq
-    port: 5672
-    username: guest
-    password: guest
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    listener:
+      simple:
+        acknowledge-mode: manual
+        prefetch: 20
   application:
     name: hmdp
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://mysql:3306/dingping?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true
-    username: root
-    password: 290390
+    # IDEA 本地启动连接 Docker 映射端口 3307，避免误连宿主机其他 MySQL。
+    url: ${MYSQL_URL:jdbc:mysql://localhost:3307/dingping?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true}
+    username: ${MYSQL_USERNAME:root}
+    password: ${MYSQL_PASSWORD:290390}
   redis:
-    host: redis
-    port: 6379
+    host: ${REDIS_HOST:localhost}
+    # IDEA 本地启动时连接 Docker 映射端口 6380，避免误连其他项目的 Redis。
+    port: ${REDIS_PORT:6380}
+    password: ${REDIS_PASSWORD:}
     lettuce:
       pool:
         max-active: 30
@@ -33,4 +42,21 @@ logging:
 knife4j:
   enable: true
   production: false
+
+hmdp:
+  redisson:
+    addresses: ${REDISSON_ADDRESSES:redis://${REDIS_HOST:localhost}:${REDIS_PORT:6380}}
+    password: ${REDIS_PASSWORD:}
+  cache:
+    # Caffeine 一级缓存最多保存 10000 个条目，防止无限占用 JVM 堆内存。
+    local-maximum-size: 10000
+    # 本地缓存写入 10 分钟后失效。失效后会重新访问 Redis 二级缓存。
+    local-expire-minutes: 10
+  bloom:
+    shop:
+      # Bloom Filter 的预计店铺数量，用于计算 Bitmap 长度。
+      # 当前 RedisBloomFilter 中使用同样的默认参数。
+      expected-insertions: 100000
+      # 目标假阳性率：不存在的数据有约 1% 可能被判断为“可能存在”。
+      false-positive-rate: 0.01
 

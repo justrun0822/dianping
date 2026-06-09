@@ -49,8 +49,6 @@ public class QueueConfig {
         //设置死信RoutingKey
         arguments.put("x-dead-letter-routing-key","YD");
         //设置TTL设置10秒过期
-        arguments.put("x-message-ttl",10000);
-
         return QueueBuilder.durable(QUEUE_A)
                 .withArguments(arguments)
                 .build();
