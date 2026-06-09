@@ -1,0 +1,87 @@
+export interface ApiResponse<T> {
+  success: boolean
+  errorMsg?: string
+  data: T
+  total?: number
+}
+
+export interface UserInfo {
+  id: number
+  nickName: string
+  icon?: string
+  phone?: string
+}
+
+export interface LoginForm {
+  phone: string
+  code: string
+}
+
+export interface ShopType {
+  id: number
+  name: string
+  icon?: string
+  sort?: number
+}
+
+export interface Shop {
+  id: number
+  name: string
+  typeId?: number
+  images: string
+  area?: string
+  address: string
+  x?: number
+  y?: number
+  avgPrice?: number
+  sold?: number
+  comments?: number
+  score?: number
+  openHours?: string
+  distance?: number
+  phone?: string
+  description?: string
+}
+
+export interface Voucher {
+  id: number
+  shopId: number
+  title: string
+  subTitle?: string
+  rules?: string
+  payValue: number
+  actualValue: number
+  type?: number
+  status?: number
+  stock?: number
+  beginTime?: string
+  endTime?: string
+}
+
+export interface Blog {
+  id: number
+  shopId?: number
+  userId: number
+  icon?: string
+  name?: string
+  isLike?: boolean
+  isFollow?: boolean
+  title: string
+  images: string
+  content: string
+  liked: number
+  comments?: number
+  createTime?: string
+}
+
+export interface ScrollResult<T> {
+  list: T[]
+  minTime: number
+  offset: number
+}
+
+export interface FollowUser extends UserInfo {
+  isFollow: boolean
+  noteCount?: number
+  commonCount?: number
+}

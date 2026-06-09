@@ -1,0 +1,109 @@
+@use './variables.scss' as *;
+
+:root {
+  font-family: Inter, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: $text;
+  background: #efefef;
+  font-synthesis: none;
+  --van-primary-color: #{$primary};
+  --van-button-primary-background: #{$primary};
+  --van-button-primary-border-color: #{$primary};
+  --van-nav-bar-icon-color: #{$text};
+  --van-tab-active-text-color: #{$primary};
+  --van-tabs-bottom-bar-color: #{$primary};
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  min-width: 320px;
+  background: #efefef;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+.app-shell {
+  width: 100%;
+  max-width: 414px;
+  min-height: 100vh;
+  margin: 0 auto;
+  background: $background;
+  box-shadow: 0 0 30px rgb(0 0 0 / 6%);
+}
+
+.page {
+  min-height: 100vh;
+  padding-bottom: calc(72px + $safe-bottom);
+}
+
+.page-no-tabbar {
+  min-height: 100vh;
+  padding-bottom: 24px;
+  background: $background;
+}
+
+.page-section {
+  margin: 12px;
+  padding: 16px;
+  background: $card;
+  border-radius: 16px;
+}
+
+.section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+
+  h2 {
+    margin: 0;
+    font-size: 18px;
+  }
+
+  span {
+    color: $text-secondary;
+    font-size: 13px;
+  }
+}
+
+.price {
+  color: $primary;
+  font-weight: 700;
+}
+
+.muted {
+  color: $text-secondary;
+}
+
+.line-clamp-2 {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.skeleton-stack {
+  padding: 14px;
+}
+
+.top-spacer {
+  height: 46px;
+}

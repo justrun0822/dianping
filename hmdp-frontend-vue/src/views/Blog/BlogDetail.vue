@@ -1,0 +1,243 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { showSuccessToast } from 'vant'
+import { getBlogDetail, getBlogLikes, toggleBlogLike } from '@/api/blog'
+import { getFollowStatus, toggleFollow } from '@/api/follow'
+import { mockBlogs } from '@/mock/data'
+import type { Blog, UserInfo } from '@/types'
+import { formatDate, splitImages } from '@/utils/format'
+
+const route = useRoute()
+const router = useRouter()
+const id = Number(route.params.id)
+const blog = ref<Blog>(mockBlogs.find((item) => item.id === id) || mockBlogs[0])
+const likedUsers = ref<UserInfo[]>([])
+const following = ref(false)
+const images = computed(() => splitImages(blog.value.images))
+
+onMounted(async () => {
+  try {
+    blog.value = await getBlogDetail(id)
+  } catch {}
+  try {
+    likedUsers.value = await getBlogLikes(id)
+  } catch {}
+  try {
+    following.value = await getFollowStatus(blog.value.userId)
+  } catch {}
+})
+
+const like = async () => {
+  const old = Boolean(blog.value.isLike)
+  blog.value.isLike = !old
+  blog.value.liked += old ? -1 : 1
+  try {
+    await toggleBlogLike(id)
+  } catch {}
+}
+
+const follow = async () => {
+  const next = !following.value
+  try {
+    await toggleFollow(blog.value.userId, next)
+  } catch {}
+  following.value = next
+  showSuccessToast(next ? '关注成功' : '已取消关注')
+}
+</script>
+
+<template>
+  <div class="page-no-tabbar blog-detail-page">
+    <van-nav-bar title="探店笔记" left-arrow fixed placeholder @click-left="router.back()" />
+    <section class="author-bar">
+      <van-image round width="44" height="44" fit="cover" :src="blog.icon" />
+      <div>
+        <strong>{{ blog.name || '探店达人' }}</strong>
+        <span>{{ formatDate(blog.createTime) }}发布</span>
+      </div>
+      <van-button
+        round
+        size="small"
+        :type="following ? 'default' : 'primary'"
+        @click="follow"
+      >
+        {{ following ? '已关注' : '+ 关注' }}
+      </van-button>
+    </section>
+
+    <section class="article">
+      <h1>{{ blog.title }}</h1>
+      <p>{{ blog.content }}</p>
+      <div class="article-images">
+        <van-image
+          v-for="image in images"
+          :key="image"
+          width="100%"
+          fit="cover"
+          radius="14"
+          :src="image"
+        />
+      </div>
+      <div class="topic-row">
+        <span>#杭州探店</span>
+        <span>#周末去哪儿</span>
+        <span>#本地生活</span>
+      </div>
+    </section>
+
+    <section class="like-section">
+      <div class="section-heading">
+        <h2>{{ blog.liked }} 人觉得很赞</h2>
+      </div>
+      <div class="avatar-stack">
+        <van-image
+          v-for="user in likedUsers.slice(0, 6)"
+          :key="user.id"
+          round
+          width="34"
+          height="34"
+          fit="cover"
+          :src="user.icon"
+        />
+        <span v-if="!likedUsers.length">成为第一个点赞的人</span>
+      </div>
+    </section>
+
+    <footer class="detail-actions">
+      <div class="fake-input">说点什么吧...</div>
+      <button :class="{ active: blog.isLike }" @click="like">
+        <van-icon :name="blog.isLike ? 'good-job' : 'good-job-o'" />
+        {{ blog.liked }}
+      </button>
+      <button><van-icon name="chat-o" /> {{ blog.comments || 0 }}</button>
+      <button><van-icon name="share-o" /></button>
+    </footer>
+  </div>
+</template>
+
+<style scoped lang="scss">
+.blog-detail-page {
+  padding-bottom: 82px;
+
+  .author-bar {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 16px;
+    background: #fff;
+
+    div {
+      display: flex;
+      min-width: 0;
+      flex: 1;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    strong {
+      font-size: 15px;
+    }
+
+    span {
+      color: #999;
+      font-size: 11px;
+    }
+  }
+
+  .article,
+  .like-section {
+    padding: 18px 16px;
+    background: #fff;
+    border-top: 1px solid #f5f5f5;
+  }
+
+  .article {
+    h1 {
+      margin: 0 0 14px;
+      font-size: 24px;
+      line-height: 1.35;
+    }
+
+    > p {
+      color: #444;
+      font-size: 15px;
+      line-height: 1.85;
+      white-space: pre-line;
+    }
+  }
+
+  .article-images {
+    display: grid;
+    gap: 10px;
+    margin: 16px 0;
+  }
+
+  .topic-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+
+    span {
+      padding: 5px 9px;
+      color: #ff5a36;
+      font-size: 12px;
+      background: #fff1ec;
+      border-radius: 6px;
+    }
+  }
+
+  .avatar-stack {
+    display: flex;
+    align-items: center;
+
+    :deep(.van-image) {
+      margin-right: -7px;
+      border: 2px solid #fff;
+    }
+
+    span {
+      color: #999;
+      font-size: 13px;
+    }
+  }
+
+  .detail-actions {
+    position: fixed;
+    z-index: 10;
+    bottom: 0;
+    left: 50%;
+    display: flex;
+    width: min(100%, 414px);
+    align-items: center;
+    gap: 13px;
+    padding: 11px 14px calc(11px + env(safe-area-inset-bottom));
+    background: #fff;
+    box-shadow: 0 -8px 24px rgb(0 0 0 / 6%);
+    transform: translateX(-50%);
+
+    .fake-input {
+      flex: 1;
+      padding: 10px 13px;
+      color: #aaa;
+      font-size: 12px;
+      background: #f5f5f5;
+      border-radius: 20px;
+    }
+
+    button {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      padding: 0;
+      color: #555;
+      background: transparent;
+      border: 0;
+
+      &.active {
+        color: #ff5a36;
+      }
+    }
+  }
+}
+</style>
