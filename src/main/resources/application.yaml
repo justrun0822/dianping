@@ -1,6 +1,12 @@
 server:
   port: 8081
+  forward-headers-strategy: framework
 spring:
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    baseline-version: 1
+    locations: classpath:db/migration
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
     port: ${RABBITMQ_PORT:5672}
@@ -20,17 +26,18 @@ spring:
     url: ${MYSQL_URL:jdbc:mysql://localhost:3307/dingping?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true}
     username: ${MYSQL_USERNAME:root}
     password: ${MYSQL_PASSWORD:290390}
-  redis:
-    host: ${REDIS_HOST:localhost}
-    # IDEA 本地启动时连接 Docker 映射端口 6380，避免误连其他项目的 Redis。
-    port: ${REDIS_PORT:6380}
-    password: ${REDIS_PASSWORD:}
-    lettuce:
-      pool:
-        max-active: 30
-        max-idle: 15
-        min-idle: 5
-        time-between-eviction-runs: 10s
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      # IDEA 本地启动时连接 Docker 映射端口 6380，避免误连其他项目的 Redis。
+      port: ${REDIS_PORT:6380}
+      password: ${REDIS_PASSWORD:}
+      lettuce:
+        pool:
+          max-active: 30
+          max-idle: 15
+          min-idle: 5
+          time-between-eviction-runs: 10s
   jackson:
     default-property-inclusion: non_null # JSON处理时忽略非空字段
 mybatis-plus:
@@ -39,11 +46,30 @@ logging:
   level:
     com.hmdp: debug
 
-knife4j:
-  enable: true
-  production: false
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when-authorized
 
 hmdp:
+  jwt:
+    issuer: ${JWT_ISSUER:hmdp}
+    expiration-minutes: ${JWT_EXPIRATION_MINUTES:30}
+    # 仅供本地学习环境一键启动；部署到外部环境时必须通过 JWT_SECRET 覆盖。
+    secret: ${JWT_SECRET:aG1kcC1kZXYtand0LXNlY3JldC1jaGFuZ2UtbWUtMjAyNi0wNy0xMA==}
+  security:
+    bootstrap-admin-phone: ${ADMIN_PHONE:}
+  auth:
+    log-verification-code: ${LOG_VERIFICATION_CODE:true}
+  upload:
+    directory: ${UPLOAD_DIR:./uploads}
+    max-bytes: 5242880
   redisson:
     addresses: ${REDISSON_ADDRESSES:redis://${REDIS_HOST:localhost}:${REDIS_PORT:6380}}
     password: ${REDIS_PASSWORD:}
@@ -59,4 +85,3 @@ hmdp:
       expected-insertions: 100000
       # 目标假阳性率：不存在的数据有约 1% 可能被判断为“可能存在”。
       false-positive-rate: 0.01
-

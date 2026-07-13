@@ -13,7 +13,7 @@ import com.hmdp.utils.UserHolder;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
-import javax.annotation.Resource;
+import lombok.RequiredArgsConstructor;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
@@ -29,13 +29,10 @@ import java.util.stream.Collectors;
  * @since 2021-12-22
  */
 @Service
+@RequiredArgsConstructor
 public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> implements IFollowService {
-
-    @Resource
-    private StringRedisTemplate stringRedisTemplate;
-
-    @Resource
-    private UserServiceImpl userService;
+    private final StringRedisTemplate stringRedisTemplate;
+    private final UserServiceImpl userService;
     @Override
     public Result follow(Long followUserId, Boolean isFollow) {
         //获取登录用户
@@ -69,7 +66,7 @@ public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> impleme
     public Result isFollow(Long followUserId) {
         Long userId = UserHolder.getUser().getId();
         //1.查询是否关注select* from tb_follow where user_id=？ and follow_id=?
-        Integer count = query().eq("user_id", userId).eq("follow_user_id", followUserId).count();
+        Long count = query().eq("user_id", userId).eq("follow_user_id", followUserId).count();
             return Result.ok(count>0);
 
     }

@@ -18,11 +18,8 @@ public final class RedisConstants {
     /** 短信验证码默认有效期，单位为分钟。 */
     public static final Long LOGIN_CODE_TTL = 2L;
 
-    /** 登录用户 Token Key：login:token:{token}。 */
-    public static final String LOGIN_USER_KEY = "login:token:";
-
-    /** 登录状态有效期。旧代码保留该常量，实际拦截器当前使用 30 分钟滑动续期。 */
-    public static final Long LOGIN_USER_TTL = 36000L;
+    /** 已注销 JWT 的 jti 黑名单 Key：login:jwt:blacklist:{jti}。 */
+    public static final String JWT_BLACKLIST_KEY = "login:jwt:blacklist:";
 
     // -------------------- 店铺缓存 --------------------
 
@@ -45,6 +42,8 @@ public final class RedisConstants {
     /** 店铺缓存重建锁租期，单位为秒。 */
     public static final Long LOCK_SHOP_TTL = 10L;
 
+    public static final String CACHE_INVALIDATION_CHANNEL = "cache:invalidate";
+
     /** 店铺类型列表缓存 Key。 */
     public static final String SHOP_TYPE_KEY = "shop_type:";
 
@@ -55,6 +54,10 @@ public final class RedisConstants {
 
     /** 秒杀库存 Key：seckill:stock:{voucherId}。 */
     public static final String SECKILL_STOCK_KEY = "seckill:stock:";
+
+    public static final String SECKILL_RESERVATION_KEY = "seckill:reservation:";
+
+    public static final String SECKILL_PENDING_KEY = "seckill:reservation:pending";
 
     /** 博客点赞 ZSet Key：blog:liked:{blogId}。 */
     public static final String BLOG_LIKED_KEY = "blog:liked:";

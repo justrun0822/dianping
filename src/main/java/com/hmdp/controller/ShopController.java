@@ -3,6 +3,8 @@ package com.hmdp.controller;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.hmdp.dto.Result;
+import com.hmdp.dto.ShopRequest;
+import cn.hutool.core.bean.BeanUtil;
 import com.hmdp.entity.Shop;
 import com.hmdp.service.IShopService;
 import com.hmdp.utils.RedisBloomFilter;
@@ -15,8 +17,12 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.validation.annotation.Validated;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
 
-import javax.annotation.Resource;
+import lombok.RequiredArgsConstructor;
 
 /**
  * 店铺接口入口。
@@ -31,13 +37,11 @@ import javax.annotation.Resource;
  */
 @RestController
 @RequestMapping("/shop")
+@Validated
+@RequiredArgsConstructor
 public class ShopController {
-
-    @Resource
-    private IShopService shopService;
-
-    @Resource
-    private RedisBloomFilter redisBloomFilter;
+    private final IShopService shopService;
+    private final RedisBloomFilter redisBloomFilter;
 
     /**
      * 查询店铺详情。
@@ -57,7 +61,8 @@ public class ShopController {
      * 否则过滤器可能把新店铺误判为不存在，导致查询请求被提前拒绝。
      */
     @PostMapping
-    public Result saveShop(@RequestBody Shop shop) {
+    public Result saveShop(@Valid @RequestBody ShopRequest request) {
+        Shop shop = BeanUtil.copyProperties(request, Shop.class);
         shopService.save(shop);
         redisBloomFilter.addShop(shop.getId());
         return Result.ok(shop.getId());
@@ -69,7 +74,8 @@ public class ShopController {
      * <p>Service 内部采用 Cache Aside：先更新数据库，再删除 Caffeine 和 Redis。
      */
     @PutMapping
-    public Result updateShop(@RequestBody Shop shop) {
+    public Result updateShop(@Valid @RequestBody ShopRequest request) {
+        Shop shop = BeanUtil.copyProperties(request, Shop.class);
         return shopService.update(shop);
     }
 
@@ -80,8 +86,8 @@ public class ShopController {
      */
     @GetMapping("/of/type")
     public Result queryShopByType(
-            @RequestParam("typeId") Integer typeId,
-            @RequestParam(value = "current", defaultValue = "1") Integer current,
+            @RequestParam("typeId") @NotNull Integer typeId,
+            @RequestParam(value = "current", defaultValue = "1") @Min(1) Integer current,
             @RequestParam(value = "x", required = false) Double x,
             @RequestParam(value = "y", required = false) Double y) {
         return shopService.queryShopByType(typeId, current, x, y);
@@ -95,7 +101,7 @@ public class ShopController {
     @GetMapping("/of/name")
     public Result queryShopByName(
             @RequestParam(value = "name", required = false) String name,
-            @RequestParam(value = "current", defaultValue = "1") Integer current) {
+            @RequestParam(value = "current", defaultValue = "1") @Min(1) Integer current) {
         Page<Shop> page = shopService.query()
                 .like(StrUtil.isNotBlank(name), "name", name)
                 .page(new Page<>(current, SystemConstants.MAX_PAGE_SIZE));

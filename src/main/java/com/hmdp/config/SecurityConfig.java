@@ -1,0 +1,61 @@
+package com.hmdp.config;
+
+import com.hmdp.security.JwtAuthenticationFilter;
+import com.hmdp.security.SecurityErrorWriter;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+
+@Configuration
+public class SecurityConfig {
+
+    @Bean
+    public SecurityFilterChain securityFilterChain(
+            HttpSecurity http,
+            JwtAuthenticationFilter jwtAuthenticationFilter,
+            SecurityErrorWriter errorWriter) throws Exception {
+        http
+                .csrf(csrf -> csrf.disable())
+                .formLogin(form -> form.disable())
+                .httpBasic(basic -> basic.disable())
+                .sessionManagement(session ->
+                        session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .exceptionHandling(errors -> errors
+                        .authenticationEntryPoint((request, response, exception) ->
+                                errorWriter.write(response, HttpStatus.UNAUTHORIZED,
+                                        "UNAUTHORIZED", "请先登录"))
+                        .accessDeniedHandler((request, response, exception) ->
+                                errorWriter.write(response, HttpStatus.FORBIDDEN,
+                                        "FORBIDDEN", "没有访问权限")))
+                .authorizeHttpRequests(authorize -> authorize
+                        .requestMatchers(HttpMethod.POST, "/user/code", "/user/login").permitAll()
+                        .requestMatchers(HttpMethod.GET,
+                                "/shop/**",
+                                "/shop-type/**",
+                                "/voucher/list/**",
+                                "/blog/hot",
+                                "/blog/{id}",
+                                "/blog/likes/**",
+                                "/blog/of/user",
+                                "/user/{id}",
+                                "/user/info/**",
+                                "/actuator/health/**",
+                                "/v3/api-docs/**",
+                                "/swagger-ui/**",
+                                "/swagger-ui.html",
+                                "/imgs/**",
+                                "/uploads/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/shop", "/voucher", "/voucher/seckill")
+                                .hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.PUT, "/shop").hasRole("ADMIN")
+                        .requestMatchers("/actuator/prometheus").hasRole("ADMIN")
+                        .anyRequest().authenticated())
+                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
+        return http.build();
+    }
+}

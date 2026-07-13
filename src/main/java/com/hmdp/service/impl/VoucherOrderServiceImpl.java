@@ -3,15 +3,16 @@ package com.hmdp.service.impl;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.dto.Result;
+import com.hmdp.dto.VoucherOrderStatusDTO;
 import com.hmdp.entity.VoucherOrder;
+import com.hmdp.exception.PermanentOrderException;
 import com.hmdp.mapper.VoucherOrderMapper;
 import com.hmdp.service.ISeckillVoucherService;
 import com.hmdp.service.IVoucherOrderService;
-import com.hmdp.utils.DistributedLockManager;
 import com.hmdp.utils.RedisIdWorker;
+import com.hmdp.utils.RedisConstants;
 import com.hmdp.utils.UserHolder;
 import lombok.extern.slf4j.Slf4j;
-import org.redisson.api.RLock;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.core.io.ClassPathResource;
@@ -19,49 +20,52 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.dao.DuplicateKeyException;
 
-import javax.annotation.Resource;
+import lombok.RequiredArgsConstructor;
 import java.util.Collections;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
  * 优惠券秒杀订单服务。
- *
- * <p>整个下单流程被拆成两个阶段：</p>
- * <ol>
- *     <li>请求阶段：在 Redis 中校验库存和“一人一单”，预扣库存后发送 RabbitMQ 消息，
- *     尽快向客户端返回订单号。</li>
- *     <li>消费阶段：RabbitMQ 消费者调用 {@link #createVoucherOrder(VoucherOrder)}，
- *     在数据库事务中扣减 MySQL 库存并保存订单。</li>
- * </ol>
- *
- * <p>Redis 负责承接高并发流量，MySQL 保存最终订单事实；RabbitMQ 将请求处理与数据库
+ * <p>
+ * 整个下单流程被拆成两个阶段：
+ * 1. 请求阶段：在 Redis 中校验库存和“一人一单”，预扣库存后发送 RabbitMQ 消息，
+ * 尽快向客户端返回订单号。
+ * 2. 消费阶段：RabbitMQ 消费者调用 {@link #createVoucherOrder(VoucherOrder)}，
+ * 在数据库事务中扣减 MySQL 库存并保存订单。
+ * <p>
+ * Redis 负责承接高并发流量，MySQL 保存最终订单事实；RabbitMQ 将请求处理与数据库
  * 写入解耦。消息发送失败或最终进入死信队列时，通过补偿脚本恢复 Redis 预扣库存和
- * 用户购买资格。</p>
+ * 用户购买资格。
  */
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class VoucherOrderServiceImpl
         extends ServiceImpl<VoucherOrderMapper, VoucherOrder>
         implements IVoucherOrderService {
 
     /**
      * 秒杀资格校验及 Redis 库存预扣脚本。
+     * <p>
+     * 脚本在 Redis 内一次性完成以下操作，避免多个 Redis 命令之间被其他请求插入：
+     * <p>
+     * 确认秒杀库存 Key 已初始化且库存大于 0；
+     * 确认当前用户没有购买过该优惠券；
+     * 扣减 Redis 库存，并将用户 ID 加入已购用户集合。
      *
-     * <p>脚本在 Redis 内一次性完成以下操作，避免多个 Redis 命令之间被其他请求插入：</p>
-     * <ul>
-     *     <li>确认秒杀库存 Key 已初始化且库存大于 0；</li>
-     *     <li>确认当前用户没有购买过该优惠券；</li>
-     *     <li>扣减 Redis 库存，并将用户 ID 加入已购用户集合。</li>
-     * </ul>
      */
     private static final DefaultRedisScript<Long> SECKILL_SCRIPT;
 
     /**
      * Redis 预扣记录补偿脚本。
-     *
-     * <p>只有从已购用户集合中成功删除用户时才恢复一份库存，因此重复执行补偿不会
-     * 重复增加库存，具备幂等性。</p>
+     * <p>
+     * 只有从已购用户集合中成功删除用户时才恢复一份库存，因此重复执行补偿不会
+     * 重复增加库存，具备幂等性。
      */
     private static final DefaultRedisScript<Long> SECKILL_ROLLBACK_SCRIPT;
 
@@ -76,27 +80,16 @@ public class VoucherOrderServiceImpl
         SECKILL_ROLLBACK_SCRIPT.setLocation(new ClassPathResource("seckillRollback.lua"));
         SECKILL_ROLLBACK_SCRIPT.setResultType(Long.class);
     }
-
-    @Resource
-    private ISeckillVoucherService seckillVoucherService;
-
-    @Resource
-    private RabbitTemplate rabbitTemplate;
-
-    @Resource
-    private RedisIdWorker redisIdWorker;
-
-    @Resource
-    private StringRedisTemplate stringRedisTemplate;
-
-    @Resource
-    private DistributedLockManager distributedLockManager;
+    private final ISeckillVoucherService seckillVoucherService;
+    private final RabbitTemplate rabbitTemplate;
+    private final RedisIdWorker redisIdWorker;
+    private final StringRedisTemplate stringRedisTemplate;
 
     /**
      * 接收秒杀请求并异步创建订单。
-     *
-     * <p>该方法运行在 HTTP 请求线程中，只完成 Redis 资格判断、库存预扣和消息发送，
-     * 不直接写 MySQL。这样可以缩短接口响应时间，并利用 RabbitMQ 削峰。</p>
+     * <p>
+     * 该方法运行在 HTTP 请求线程中，只完成 Redis 资格判断、库存预扣和消息发送，
+     * 不直接写 MySQL。这样可以缩短接口响应时间，并利用 RabbitMQ 削峰。
      *
      * @param voucherId 秒杀优惠券 ID
      * @return 成功时返回预生成的订单 ID；失败时返回库存不足、重复下单等原因
@@ -122,7 +115,8 @@ public class VoucherOrderServiceImpl
                 Collections.emptyList(),
                 voucherId.toString(),
                 userId.toString(),
-                String.valueOf(orderId)
+                String.valueOf(orderId),
+                String.valueOf(System.currentTimeMillis())
         );
 
         /*
@@ -152,108 +146,88 @@ public class VoucherOrderServiceImpl
                 .setUserId(userId)
                 .setVoucherId(voucherId);
         try {
+            publishReservation(order);
+        } catch (RuntimeException e) {
+            // Redis 中保留 PENDING，定时对账会使用同一订单号重新投递。
+            log.error("Initial voucher order publish failed; reservation remains pending, orderId={}",
+                    orderId, e);
+        }
+        return Result.ok(orderId);
+    }
+
+    private void publishReservation(VoucherOrder order) {
+        Long orderId = order.getId();
+        Long voucherId = order.getVoucherId();
+        Long userId = order.getUserId();
+        try {
             /*
              * CorrelationData 使用订单 ID 作为消息关联标识，用于跟踪该条消息是否被
              * RabbitMQ Broker 确认。Confirm 只说明消息是否被 Broker 接收，并不代表
              * 消费者已经成功创建数据库订单。
              */
             CorrelationData correlationData = new CorrelationData(String.valueOf(orderId));
-            correlationData.getFuture().addCallback(
-                    confirm -> {
+            correlationData.getFuture().whenComplete(
+                    (confirm, failure) -> {
+                        if (failure != null) {
+                            // Confirm 通道故障不等同于 Broker 拒绝，保留 PENDING 交给对账重投。
+                            log.error("RabbitMQ confirm failed, orderId={}", orderId, failure);
+                            return;
+                        }
                         /*
                          * nack 表示 Broker 未接收消息；returnedMessage 表示消息到达交换机
                          * 后无法根据路由键进入目标队列。两种情况都需要撤销 Redis 预扣。
                          */
-                        if (!confirm.isAck() || correlationData.getReturnedMessage() != null) {
-                            compensateReservation(voucherId, userId);
+                        if (!confirm.isAck() || correlationData.getReturned() != null) {
+                            compensateReservation(voucherId, userId, orderId);
                             log.error("RabbitMQ rejected voucher order, orderId={}, cause={}",
                                     orderId, confirm.getReason());
+                        } else {
+                            markReservation(orderId, "PUBLISHED");
                         }
-                    },
-                    failure -> {
-                        // Confirm 流程本身异常时，同样执行幂等补偿。
-                        compensateReservation(voucherId, userId);
-                        log.error("RabbitMQ confirm failed, orderId={}", orderId, failure);
                     });
 
             // X 为秒杀交换机，XA 为路由键；订单对象序列化为 JSON 后发送。
             rabbitTemplate.convertAndSend(
                     "X", "XA", JSONUtil.toJsonStr(order), correlationData);
 
-            /*
-             * 此时只代表 Redis 预扣成功且发送方法未同步抛错，订单仍可能正在队列中等待
-             * 消费。因此这里返回的是“已受理”的订单号，而不是数据库落库完成的证明。
-             */
-            return Result.ok(orderId);
         } catch (RuntimeException e) {
-            // convertAndSend 同步抛出异常时，消息未能正常发送，立即恢复 Redis 预扣记录。
-            compensateReservation(voucherId, userId);
-            log.error("Failed to publish voucher order, reservation compensated, orderId={}",
-                    orderId, e);
             throw e;
         }
     }
 
     /**
      * 消费秒杀消息并创建数据库订单。
-     *
-     * <p>该方法由 RabbitMQ 监听器通过 Spring Bean 调用，因此 {@link Transactional}
+     * <p>
+     * 该方法由 RabbitMQ 监听器通过 Spring Bean 调用，因此 {@link Transactional}
      * 事务代理能够生效。数据库库存扣减和订单保存处于同一个事务中：任一步骤抛出
-     * 运行时异常，二者都会回滚。</p>
-     *
-     * <p>方法同时使用订单 ID 幂等校验、用户与优惠券维度的业务幂等校验、数据库
-     * 条件更新以及分布式锁，分别应对消息重复投递、重复下单和并发超卖。</p>
+     * 运行时异常，二者都会回滚。
+     * <p>
+     * 方法同时使用订单 ID 幂等校验、用户与优惠券维度的业务幂等校验、数据库
+     * 条件更新以及分布式锁，分别应对消息重复投递、重复下单和并发超卖。
      *
      * @param voucherOrder RabbitMQ 消息反序列化得到的订单
      */
     @Override
     @Transactional
     public void createVoucherOrder(VoucherOrder voucherOrder) {
-        /*
-         * 锁粒度为“用户 + 优惠券”。同一用户购买不同优惠券互不阻塞，不同用户购买
-         * 同一优惠券也可并发执行；只有同一用户对同一优惠券的重复消息会被串行化。
-         */
-        String lockName = "lock:order:"
-                + voucherOrder.getUserId() + ":" + voucherOrder.getVoucherId();
-
-        /*
-         * DistributedLockManager 在单 Redis 节点时返回普通 RLock；配置多个独立
-         * Redis 节点时返回 RedissonMultiLock。调用方不需要感知具体锁实现。
-         */
-        RLock lock = distributedLockManager.getLock(lockName);
-        boolean locked = false;
-        try {
-            /*
-             * 最多等待 1 秒获取锁。这里没有显式指定 leaseTime，锁成功后 Redisson
-             * Watchdog 会为锁自动续期，直至当前线程主动 unlock。
-             */
-            locked = lock.tryLock(1, TimeUnit.SECONDS);
-            if (!locked) {
-                // 抛出异常交给消息监听器处理；当前监听器会拒绝消息并路由到死信队列。
-                throw new IllegalStateException("Order is being processed");
-            }
-
-            /*
-             * 第一层幂等：以订单主键检查消息是否已处理。
-             * RabbitMQ 可能重复投递同一条消息，若订单 ID 已存在则直接返回，避免
-             * 重复扣减数据库库存。数据库主键约束仍是最后一道并发兜底。
-             */
-            if (getById(voucherOrder.getId()) != null) {
-                return;
-            }
+        // 订单主键保证同一条消息重复投递时不会重复扣减库存。
+        if (getById(voucherOrder.getId()) != null) {
+            markReservation(voucherOrder.getId(), "SUCCEEDED");
+            return;
+        }
 
             /*
              * 第二层幂等：“一人一单”业务检查。
              * 即便不同消息携带了不同订单 ID，只要 user_id 与 voucher_id 相同，
              * 也不会再次下单。项目还应由 (user_id, voucher_id) 唯一索引最终兜底。
              */
-            int existingOrders = query()
+        Long existingOrders = query()
                     .eq("user_id", voucherOrder.getUserId())
                     .eq("voucher_id", voucherOrder.getVoucherId())
                     .count();
-            if (existingOrders > 0) {
-                return;
-            }
+        if (existingOrders > 0) {
+            throw new PermanentOrderException("User already owns this voucher");
+        }
 
             /*
              * 以下保留的是经典 CAS 乐观锁方案示例：先读取库存，再要求更新时库存仍
@@ -277,49 +251,42 @@ public class VoucherOrderServiceImpl
              * “stock > 0”判断与扣减由一条 SQL 原子完成。多个消费者并发时，数据库
              * 会保证库存最低只能减到 0，从而防止 MySQL 层面的超卖。
              */
-            boolean stockUpdated = seckillVoucherService.update()
+        boolean stockUpdated = seckillVoucherService.update()
                     .setSql("stock = stock - 1")
                     .eq("voucher_id", voucherOrder.getVoucherId())
                     .gt("stock", 0)
                     .update();
-            if (!stockUpdated) {
-                // 抛出运行时异常，使当前数据库事务回滚并进入消息异常处理流程。
-                throw new IllegalStateException("Database stock is insufficient");
-            }
+        if (!stockUpdated) {
+            throw new PermanentOrderException("Database stock is insufficient");
+        }
 
             /*
              * 库存扣减成功后保存订单。若 INSERT 失败，则抛出异常使前面的库存扣减
              * 一并回滚，保证“扣库存”和“创建订单”的数据库事务一致性。
              */
+        try {
             if (!save(voucherOrder)) {
                 throw new IllegalStateException("Failed to persist voucher order");
             }
-        } catch (InterruptedException e) {
-            // 恢复中断标记，避免上层代码无法感知线程曾被中断。
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Interrupted while acquiring order lock", e);
-        } finally {
-            /*
-             * 仅在当前线程确实持有锁时解锁：
-             * 1. locked 防止获取锁失败后误解锁；
-             * 2. isHeldByCurrentThread 防止释放其他线程持有的锁。
-             *
-             * 注意：@Transactional 由方法外层的 Spring 代理控制，事务通常在本方法
-             * 返回后才真正提交，所以这里的 unlock 会略早于事务提交。若要严格保证
-             * “提交后再解锁”，应通过事务同步回调释放锁，或将锁放在事务代理外层。
-             * 这里仅说明当前代码的真实边界，不改变原有实现。
-             */
-            if (locked && lock.isHeldByCurrentThread()) {
-                lock.unlock();
+        } catch (DuplicateKeyException e) {
+            if (getById(voucherOrder.getId()) == null) {
+                throw new PermanentOrderException("Duplicate voucher order");
             }
         }
+
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                markReservation(voucherOrder.getId(), "SUCCEEDED");
+            }
+        });
     }
 
     /**
      * 订单消息处理入口。
-     *
-     * <p>当前 RabbitMQ 监听器直接调用 {@link #createVoucherOrder(VoucherOrder)}，
-     * 该方法作为语义化包装暂未进入实际调用链。</p>
+     * <p>
+     * 当前 RabbitMQ 监听器直接调用 {@link #createVoucherOrder(VoucherOrder)}，
+     * 该方法作为语义化包装暂未进入实际调用链。
      *
      * @param voucherOrder 待处理订单
      */
@@ -330,33 +297,96 @@ public class VoucherOrderServiceImpl
 
     /**
      * 取消 Redis 中的秒杀预占。
-     *
-     * <p>死信队列消费者在数据库订单最终创建失败时调用该方法，使用户可以再次参与
-     * 秒杀，并将 Redis 库存恢复一份。</p>
+     * <p>
+     * 死信队列消费者在数据库订单最终创建失败时调用该方法，使用户可以再次参与
+     * 秒杀，并将 Redis 库存恢复一份。
      *
      * @param voucherOrder 需要补偿的订单
      */
     @Override
     public void cancelReservation(VoucherOrder voucherOrder) {
-        compensateReservation(voucherOrder.getVoucherId(), voucherOrder.getUserId());
+        compensateReservation(voucherOrder.getVoucherId(), voucherOrder.getUserId(),
+                voucherOrder.getId());
+    }
+
+    @Override
+    public Result queryOrderStatus(Long orderId) {
+        VoucherOrder persisted = getById(orderId);
+        if (persisted != null) {
+            assertOrderOwner(persisted.getUserId());
+            return Result.ok(new VoucherOrderStatusDTO(orderId, "SUCCEEDED"));
+        }
+        Map<Object, Object> reservation = stringRedisTemplate.opsForHash().entries(
+                RedisConstants.SECKILL_RESERVATION_KEY + orderId);
+        if (reservation.isEmpty()) {
+            return Result.notFound("订单不存在");
+        }
+        assertOrderOwner(Long.valueOf(String.valueOf(reservation.get("userId"))));
+        String state = String.valueOf(reservation.get("status"));
+        String publicState = "FAILED".equals(state) ? "FAILED" : "PENDING";
+        return Result.ok(new VoucherOrderStatusDTO(orderId, publicState));
+    }
+
+    @Override
+    public void republishPendingOrder(Long orderId) {
+        Boolean locked = stringRedisTemplate.opsForValue().setIfAbsent(
+                "seckill:reconcile:lock:" + orderId, "1", 30, TimeUnit.SECONDS);
+        if (!Boolean.TRUE.equals(locked)) {
+            return;
+        }
+        Map<Object, Object> reservation = stringRedisTemplate.opsForHash().entries(
+                RedisConstants.SECKILL_RESERVATION_KEY + orderId);
+        if (reservation.isEmpty()) {
+            stringRedisTemplate.opsForZSet().remove(RedisConstants.SECKILL_PENDING_KEY,
+                    orderId.toString());
+            return;
+        }
+        if (!"PENDING".equals(String.valueOf(reservation.get("status")))) {
+            stringRedisTemplate.opsForZSet().remove(RedisConstants.SECKILL_PENDING_KEY,
+                    orderId.toString());
+            return;
+        }
+        VoucherOrder order = new VoucherOrder()
+                .setId(orderId)
+                .setVoucherId(Long.valueOf(String.valueOf(reservation.get("voucherId"))))
+                .setUserId(Long.valueOf(String.valueOf(reservation.get("userId"))));
+        publishReservation(order);
     }
 
     /**
      * 原子恢复 Redis 库存和用户购买资格。
-     *
-     * <p>不能在 Java 中先 SREM 再 INCR，因为两个命令之间发生异常会导致状态不一致。
+     * <p>
+     * 不能在 Java 中先 SREM 再 INCR，因为两个命令之间发生异常会导致状态不一致。
      * Lua 脚本将二者组合成一次原子操作，并以 SREM 的结果判断是否需要恢复库存，
-     * 从而确保重复补偿不会多加库存。</p>
+     * 从而确保重复补偿不会多加库存。
      *
      * @param voucherId 优惠券 ID
-     * @param userId 用户 ID
+     * @param userId    用户 ID
      */
-    private void compensateReservation(Long voucherId, Long userId) {
+    private void compensateReservation(Long voucherId, Long userId, Long orderId) {
         stringRedisTemplate.execute(
                 SECKILL_ROLLBACK_SCRIPT,
                 Collections.emptyList(),
                 voucherId.toString(),
-                userId.toString()
+                userId.toString(),
+                orderId.toString(),
+                String.valueOf(System.currentTimeMillis())
         );
+    }
+
+    private void markReservation(Long orderId, String status) {
+        String key = RedisConstants.SECKILL_RESERVATION_KEY + orderId;
+        stringRedisTemplate.opsForHash().put(key, "status", status);
+        stringRedisTemplate.opsForHash().put(key, "updatedAt",
+                String.valueOf(System.currentTimeMillis()));
+        stringRedisTemplate.expire(key, 1, TimeUnit.DAYS);
+        stringRedisTemplate.opsForZSet().remove(RedisConstants.SECKILL_PENDING_KEY,
+                orderId.toString());
+    }
+
+    private void assertOrderOwner(Long ownerId) {
+        if (!ownerId.equals(UserHolder.getUser().getId())) {
+            throw new SecurityException("无权查看该订单");
+        }
     }
 }

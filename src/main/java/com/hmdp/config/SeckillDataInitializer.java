@@ -12,22 +12,17 @@ import org.springframework.core.annotation.Order;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
-import javax.annotation.Resource;
+import lombok.RequiredArgsConstructor;
 import java.util.List;
 
 @Slf4j
 @Component
 @Order(1)
+@RequiredArgsConstructor
 public class SeckillDataInitializer implements ApplicationRunner {
-
-    @Resource
-    private ISeckillVoucherService seckillVoucherService;
-
-    @Resource
-    private IVoucherOrderService voucherOrderService;
-
-    @Resource
-    private StringRedisTemplate stringRedisTemplate;
+    private final ISeckillVoucherService seckillVoucherService;
+    private final IVoucherOrderService voucherOrderService;
+    private final StringRedisTemplate stringRedisTemplate;
 
     @Override
     public void run(ApplicationArguments args) {
@@ -45,9 +40,10 @@ public class SeckillDataInitializer implements ApplicationRunner {
                 .select("user_id", "voucher_id")
                 .list();
         for (VoucherOrder order : orders) {
-            stringRedisTemplate.opsForSet().add(
-                    "seckill:order:" + order.getVoucherId(),
-                    order.getUserId().toString());
+            stringRedisTemplate.opsForHash().put(
+                    "seckill:order-map:" + order.getVoucherId(),
+                    order.getUserId().toString(),
+                    order.getId().toString());
         }
         log.info("Initialized {} seckill stocks and {} order qualifications",
                 vouchers.size(), orders.size());

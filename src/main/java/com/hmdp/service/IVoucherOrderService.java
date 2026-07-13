@@ -21,4 +21,8 @@ public interface IVoucherOrderService extends IService<VoucherOrder> {
     void handleVoucherOrder(VoucherOrder voucherOrder);
 
     void cancelReservation(VoucherOrder voucherOrder);
+
+    Result queryOrderStatus(Long orderId);
+
+    void republishPendingOrder(Long orderId);
 }

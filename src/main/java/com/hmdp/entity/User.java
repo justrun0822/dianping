@@ -10,14 +10,7 @@ import lombok.experimental.Accessors;
 import java.io.Serializable;
 import java.time.LocalDateTime;
 
-/**
- * <p>
- * 
- * </p>
- *
- * @author 虎哥
- * @since 2021-12-22
- */
+
 @Data
 @EqualsAndHashCode(callSuper = false)
 @Accessors(chain = true)
@@ -51,6 +44,9 @@ public class User implements Serializable {
      * 用户头像
      */
     private String icon = "";
+
+    /** USER or ADMIN. */
+    private String role = "USER";
 
     /**
      * 创建时间

@@ -8,10 +8,12 @@ import com.hmdp.entity.User;
 import com.hmdp.entity.UserInfo;
 import com.hmdp.service.IUserInfoService;
 import com.hmdp.service.IUserService;
+import com.hmdp.service.JwtBlacklistService;
 import com.hmdp.service.UvStatisticsService;
-import com.hmdp.utils.RedisConstants;
+import com.hmdp.utils.JwtService;
 import com.hmdp.utils.UserHolder;
-import org.springframework.data.redis.core.StringRedisTemplate;
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -19,43 +21,66 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.validation.annotation.Validated;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Pattern;
 
-import javax.annotation.Resource;
-import javax.servlet.http.HttpServletRequest;
-import javax.servlet.http.HttpSession;
+import lombok.RequiredArgsConstructor;
+import jakarta.servlet.http.HttpServletRequest;
 import java.time.LocalDate;
 
 @RestController
 @RequestMapping("/user")
+@Validated
+@RequiredArgsConstructor
 public class UserController {
+    private final IUserService userService;
+    private final IUserInfoService userInfoService;
+    private final JwtService jwtService;
+    private final JwtBlacklistService jwtBlacklistService;
+    private final UvStatisticsService uvStatisticsService;
 
-    @Resource
-    private IUserService userService;
-
-    @Resource
-    private IUserInfoService userInfoService;
-
-    @Resource
-    private StringRedisTemplate stringRedisTemplate;
-
-    @Resource
-    private UvStatisticsService uvStatisticsService;
-
+    /**
+     * 生成验证码
+     *
+     * @param phone
+     * @return
+     */
     @PostMapping("code")
-    public Result sendCode(@RequestParam("phone") String phone, HttpSession session) {
-        return userService.sendCode(phone, session);
+    public Result sendCode(
+            @RequestParam("phone")
+            @Pattern(regexp = "^1[3-9]\\d{9}$", message = "手机号格式错误") String phone,
+            HttpServletRequest request) {
+        return userService.sendCode(phone, request.getRemoteAddr());
     }
 
+    /**
+     * 登录
+     *
+     * @param loginForm
+     * @return
+     */
     @PostMapping("/login")
-    public Result login(@RequestBody LoginFormDTO loginForm, HttpSession session) {
-        return userService.login(loginForm, session);
+    public Result login(@Valid @RequestBody LoginFormDTO loginForm) {
+        return userService.login(loginForm);
     }
 
+    /**
+     * 退出登录
+     *
+     * @param request
+     * @return
+     */
     @PostMapping("/logout")
     public Result logout(HttpServletRequest request) {
-        String token = request.getHeader("authorization");
-        if (token != null && !token.trim().isEmpty()) {
-            stringRedisTemplate.delete(RedisConstants.LOGIN_USER_KEY + token);
+        String token = jwtService.resolveToken(request.getHeader("Authorization"));
+        if (token != null) {
+            try {
+                Claims claims = jwtService.parseToken(token);
+                jwtBlacklistService.revoke(claims);
+            } catch (JwtException | IllegalArgumentException ignored) {
+                // 无效 token 没有可撤销的服务端状态。
+            }
         }
         UserHolder.removeUser();
         return Result.ok();

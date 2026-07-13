@@ -5,8 +5,8 @@ import com.hmdp.service.UvStatisticsService;
 import com.hmdp.utils.UserHolder;
 import org.springframework.web.servlet.HandlerInterceptor;
 
-import javax.servlet.http.HttpServletRequest;
-import javax.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 public class UvStatisticsInterceptor implements HandlerInterceptor {
 

@@ -7,6 +7,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import java.util.concurrent.TimeUnit;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import java.util.concurrent.Executor;
+import io.micrometer.core.instrument.MeterRegistry;
 
 /**
  * Caffeine 一级缓存配置。
@@ -34,5 +37,37 @@ public class CacheConfig {
                 // 本地缓存只提供短时间加速，过期后会重新访问 Redis。
                 .expireAfterWrite(expireMinutes, TimeUnit.MINUTES)
                 .build();
+    }
+
+    @Bean("cacheRebuildExecutor")
+    public Executor cacheRebuildExecutor(MeterRegistry meterRegistry) {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(4);
+        executor.setMaxPoolSize(8);
+        executor.setQueueCapacity(200);
+        executor.setThreadNamePrefix("cache-rebuild-");
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(10);
+        executor.initialize();
+        meterRegistry.gauge("hmdp.cache.rebuild.queue.size", executor,
+                value -> value.getThreadPoolExecutor().getQueue().size());
+        meterRegistry.gauge("hmdp.cache.rebuild.active", executor,
+                ThreadPoolTaskExecutor::getActiveCount);
+        return executor;
+    }
+
+    @Bean("feedFanoutExecutor")
+    public Executor feedFanoutExecutor(MeterRegistry meterRegistry) {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(2);
+        executor.setMaxPoolSize(4);
+        executor.setQueueCapacity(100);
+        executor.setThreadNamePrefix("feed-fanout-");
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(20);
+        executor.initialize();
+        meterRegistry.gauge("hmdp.feed.fanout.queue.size", executor,
+                value -> value.getThreadPoolExecutor().getQueue().size());
+        return executor;
     }
 }

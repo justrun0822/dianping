@@ -20,8 +20,10 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.domain.geo.GeoReference;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import javax.annotation.Resource;
+import lombok.RequiredArgsConstructor;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -48,26 +50,24 @@ import static com.hmdp.utils.RedisConstants.SHOP_GEO_KEY;
  * </pre>
  */
 @Service
+@RequiredArgsConstructor
 public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop>
         implements IShopService {
 
     /**
      * Redis GEO 查询和缓存预热工具使用的 Redis 客户端。
      */
-    @Resource
-    private StringRedisTemplate stringRedisTemplate;
+    private final StringRedisTemplate stringRedisTemplate;
 
     /**
      * 封装 Caffeine、Redis、逻辑过期和缓存重建的两级缓存客户端。
      */
-    @Resource
-    private CacheClient cacheClient;
+    private final CacheClient cacheClient;
 
     /**
      * 店铺 ID 布隆过滤器，用于在查询缓存之前拦截一定不存在的 ID。
      */
-    @Resource
-    private RedisBloomFilter redisBloomFilter;
+    private final RedisBloomFilter redisBloomFilter;
 
     /**
      * 根据 ID 查询店铺详情。
@@ -148,7 +148,12 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop>
         }
 
         updateById(shop);
-        cacheClient.invalidate(CACHE_SHOP_KEY + id);
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                cacheClient.invalidate(CACHE_SHOP_KEY + id);
+            }
+        });
         return Result.ok();
     }
 

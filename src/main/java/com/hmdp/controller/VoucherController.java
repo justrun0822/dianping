@@ -2,26 +2,20 @@ package com.hmdp.controller;
 
 
 import com.hmdp.dto.Result;
+import com.hmdp.dto.VoucherRequest;
+import cn.hutool.core.bean.BeanUtil;
 import com.hmdp.entity.Voucher;
 import com.hmdp.service.IVoucherService;
 import org.springframework.web.bind.annotation.*;
 
-import javax.annotation.Resource;
+import lombok.RequiredArgsConstructor;
+import jakarta.validation.Valid;
 
-/**
- * <p>
- *  前端控制器
- * </p>
- *
- * @author 虎哥
- * @since 2021-12-22
- */
 @RestController
 @RequestMapping("/voucher")
+@RequiredArgsConstructor
 public class VoucherController {
-
-    @Resource
-    private IVoucherService voucherService;
+    private final IVoucherService voucherService;
 
     /**
      * 新增普通券
@@ -29,7 +23,8 @@ public class VoucherController {
      * @return 优惠券id
      */
     @PostMapping
-    public Result addVoucher(@RequestBody Voucher voucher) {
+    public Result addVoucher(@Valid @RequestBody VoucherRequest request) {
+        Voucher voucher = BeanUtil.copyProperties(request, Voucher.class);
         voucherService.addSeckillVoucher(voucher);
         return Result.ok(voucher.getId());
     }
@@ -40,7 +35,8 @@ public class VoucherController {
      * @return 优惠券id
      */
     @PostMapping("seckill")
-    public Result addSeckillVoucher(@RequestBody Voucher voucher) {
+    public Result addSeckillVoucher(@Valid @RequestBody VoucherRequest request) {
+        Voucher voucher = BeanUtil.copyProperties(request, Voucher.class);
         voucherService.addSeckillVoucher(voucher);
         return Result.ok(voucher.getId());
     }

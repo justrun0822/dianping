@@ -2,22 +2,35 @@ package com.hmdp.listener;
 
 import cn.hutool.json.JSONUtil;
 import com.hmdp.entity.VoucherOrder;
+import com.hmdp.config.BusinessMetrics;
+import com.hmdp.exception.PermanentOrderException;
 import com.hmdp.service.IVoucherOrderService;
 import com.rabbitmq.client.Channel;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.stereotype.Component;
+import org.springframework.retry.support.RetryTemplate;
 
-import javax.annotation.Resource;
 import java.nio.charset.StandardCharsets;
 
 @Slf4j
 @Component
 public class SeckillVoucherListener {
 
-    @Resource
-    private IVoucherOrderService voucherOrderService;
+    private static final RetryTemplate RETRY_TEMPLATE = RetryTemplate.builder()
+            .maxAttempts(3)
+            .exponentialBackoff(100, 2, 1000)
+            .notRetryOn(PermanentOrderException.class)
+            .build();
+
+    private final IVoucherOrderService voucherOrderService;
+    private final BusinessMetrics metrics;
+
+    public SeckillVoucherListener(IVoucherOrderService voucherOrderService, BusinessMetrics metrics) {
+        this.voucherOrderService = voucherOrderService;
+        this.metrics = metrics;
+    }
 
     @RabbitListener(queues = "QA")
     public void handleOrder(Message message, Channel channel) throws Exception {
@@ -25,10 +38,22 @@ public class SeckillVoucherListener {
         try {
             String body = new String(message.getBody(), StandardCharsets.UTF_8);
             VoucherOrder voucherOrder = JSONUtil.toBean(body, VoucherOrder.class);
-            voucherOrderService.createVoucherOrder(voucherOrder);
+            RETRY_TEMPLATE.execute(context -> {
+                voucherOrderService.createVoucherOrder(voucherOrder);
+                return null;
+            });
+            channel.basicAck(deliveryTag, false);
+        } catch (PermanentOrderException e) {
+            String body = new String(message.getBody(), StandardCharsets.UTF_8);
+            VoucherOrder voucherOrder = JSONUtil.toBean(body, VoucherOrder.class);
+            voucherOrderService.cancelReservation(voucherOrder);
+            metrics.seckillCompensation();
+            log.warn("Voucher order permanently rejected and compensated, orderId={}",
+                    voucherOrder.getId());
             channel.basicAck(deliveryTag, false);
         } catch (Exception e) {
-            log.error("Failed to create voucher order, message routed to dead-letter queue", e);
+            metrics.mqRetryExhausted();
+            log.error("Failed after 3 attempts; voucher order routed to dead-letter queue", e);
             channel.basicReject(deliveryTag, false);
         }
     }
@@ -40,6 +65,8 @@ public class SeckillVoucherListener {
         try {
             VoucherOrder voucherOrder = JSONUtil.toBean(body, VoucherOrder.class);
             voucherOrderService.cancelReservation(voucherOrder);
+            metrics.mqDeadLetter();
+            metrics.seckillCompensation();
             log.error("Voucher order entered dead-letter queue and reservation was rolled back: {}",
                     body);
             channel.basicAck(deliveryTag, false);

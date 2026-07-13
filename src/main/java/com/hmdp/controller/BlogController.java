@@ -4,6 +4,8 @@ package com.hmdp.controller;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.hmdp.dto.Result;
 import com.hmdp.dto.UserDTO;
+import com.hmdp.dto.BlogRequest;
+import cn.hutool.core.bean.BeanUtil;
 import com.hmdp.entity.Blog;
 import com.hmdp.entity.User;
 import com.hmdp.service.IBlogService;
@@ -12,28 +14,24 @@ import com.hmdp.utils.SystemConstants;
 import com.hmdp.utils.UserHolder;
 import org.springframework.web.bind.annotation.*;
 
-import javax.annotation.Resource;
+import lombok.RequiredArgsConstructor;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import org.springframework.validation.annotation.Validated;
 import java.util.List;
 
-/**
- * <p>
- * 前端控制器
- * </p>
- *
- * @author 虎哥
- * @since 2021-12-22
- */
+
 @RestController
 @RequestMapping("/blog")
+@Validated
+@RequiredArgsConstructor
 public class BlogController {
-
-    @Resource
-    private IBlogService blogService;
-    @Resource
-    private IUserService userService;
+    private final IBlogService blogService;
+    private final IUserService userService;
 
     @PostMapping
-    public Result saveBlog(@RequestBody Blog blog) {
+    public Result saveBlog(@Valid @RequestBody BlogRequest request) {
+       Blog blog = BeanUtil.copyProperties(request, Blog.class);
        return blogService.saveBlog(blog);
     }
 
@@ -44,7 +42,7 @@ public class BlogController {
     }
 
     @GetMapping("/of/me")
-    public Result queryMyBlog(@RequestParam(value = "current", defaultValue = "1") Integer current) {
+    public Result queryMyBlog(@RequestParam(value = "current", defaultValue = "1") @Min(1) Integer current) {
         // 获取登录用户
         UserDTO user = UserHolder.getUser();
         // 根据用户查询
@@ -61,7 +59,7 @@ public class BlogController {
      * @return
      */
     @GetMapping("/hot")
-    public Result queryHotBlog(@RequestParam(value = "current", defaultValue = "1") Integer current) {
+    public Result queryHotBlog(@RequestParam(value = "current", defaultValue = "1") @Min(1) Integer current) {
        return blogService.queryHotBlog(current);
     }
 
@@ -82,7 +80,7 @@ public class BlogController {
 
     @GetMapping("/of/user")
     public Result queryBlogByUserId(
-            @RequestParam(value = "current",defaultValue = "1") Integer currrent,
+            @RequestParam(value = "current",defaultValue = "1") @Min(1) Integer currrent,
             @RequestParam("id") Long id){
         //根据用户查询
         Page<Blog> page = blogService.query()

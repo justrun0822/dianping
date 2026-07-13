@@ -5,16 +5,22 @@ import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.github.benmanes.caffeine.cache.Cache;
+import com.hmdp.config.BusinessMetrics;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.Executor;
+import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.UUID;
+import java.util.Collections;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.beans.factory.annotation.Qualifier;
 
 /**
  * 两级缓存访问工具。
@@ -63,14 +69,26 @@ public class CacheClient {
      * <p>逻辑过期后，Web 请求线程仍然返回旧值；数据库查询和缓存写入交给该线程池执行，
      * 从而避免缓存重建阻塞用户请求。
      */
-    private static final ExecutorService CACHE_REBUILD_EXECUTOR =
-            Executors.newFixedThreadPool(10);
+    private static final DefaultRedisScript<Long> UNLOCK_SCRIPT;
+
+    static {
+        UNLOCK_SCRIPT = new DefaultRedisScript<>();
+        UNLOCK_SCRIPT.setLocation(new ClassPathResource("unlockByOwner.lua"));
+        UNLOCK_SCRIPT.setResultType(Long.class);
+    }
+
+    private final Executor cacheRebuildExecutor;
+    private final BusinessMetrics metrics;
 
     public CacheClient(
             StringRedisTemplate stringRedisTemplate,
-            Cache<String, Object> localCache) {
+            Cache<String, Object> localCache,
+            @Qualifier("cacheRebuildExecutor") Executor cacheRebuildExecutor,
+            BusinessMetrics metrics) {
         this.stringRedisTemplate = stringRedisTemplate;
         this.localCache = localCache;
+        this.cacheRebuildExecutor = cacheRebuildExecutor;
+        this.metrics = metrics;
     }
 
     /**
@@ -154,6 +172,11 @@ public class CacheClient {
     public void invalidate(String key) {
         localCache.invalidate(key);
         stringRedisTemplate.delete(key);
+        stringRedisTemplate.convertAndSend(RedisConstants.CACHE_INVALIDATION_CHANNEL, key);
+    }
+
+    public void invalidateLocal(String key) {
+        localCache.invalidate(key);
     }
 
     /**
@@ -181,11 +204,13 @@ public class CacheClient {
 
         Object localValue = localCache.getIfPresent(key);
         if (localValue != null) {
+            metrics.cacheLocalHit();
             return type.cast(localValue);
         }
 
         String json = stringRedisTemplate.opsForValue().get(key);
         if (StrUtil.isNotBlank(json)) {
+            metrics.cacheRedisHit();
             return JSONUtil.toBean(json, type);
         }
 
@@ -195,6 +220,7 @@ public class CacheClient {
             return null;
         }
 
+        metrics.cacheDatabaseLoad();
         R value = dbFallback.apply(id);
         if (value == null) {
             stringRedisTemplate.opsForValue().set(
@@ -238,6 +264,7 @@ public class CacheClient {
         // L1：进程内 Caffeine。本地命中时没有网络开销。
         Object localValue = localCache.getIfPresent(key);
         if (localValue != null) {
+            metrics.cacheLocalHit();
             return type.cast(localValue);
         }
 
@@ -250,13 +277,12 @@ public class CacheClient {
                 return null;
             }
 
-            R value = dbFallback.apply(id);
-            setWithLogicalExpire(key, value, time, unit);
-            return value;
+            return loadColdValue(key, id, dbFallback, time, unit, type);
         }
 
         // RedisData 同时包含业务对象和逻辑过期时间。
         RedisData redisData = JSONUtil.toBean(json, RedisData.class);
+        metrics.cacheRedisHit();
         R value = JSONUtil.toBean((JSONObject) redisData.getData(), type);
         LocalDateTime expireTime = redisData.getExpireTime();
 
@@ -270,16 +296,25 @@ public class CacheClient {
 
         // 数据已逻辑过期。只有获得锁的请求负责重建，避免并发回源击穿数据库。
         String lockKey = RedisConstants.LOCK_SHOP_KEY + id;
-        if (tryLock(lockKey)) {
-            CACHE_REBUILD_EXECUTOR.submit(() -> {
+        String lockOwner = tryLock(lockKey);
+        if (lockOwner != null) {
+            cacheRebuildExecutor.execute(() -> {
                 try {
+                    String currentJson = stringRedisTemplate.opsForValue().get(key);
+                    if (StrUtil.isNotBlank(currentJson)) {
+                        RedisData current = JSONUtil.toBean(currentJson, RedisData.class);
+                        if (current.getExpireTime().isAfter(LocalDateTime.now())) {
+                            return;
+                        }
+                    }
                     R freshValue = dbFallback.apply(id);
                     setWithLogicalExpire(key, freshValue, time, unit);
                 } catch (RuntimeException e) {
                     // 异步线程中的异常不会返回给调用方，因此必须记录完整日志。
                     log.error("Failed to rebuild cache, key={}", key, e);
+                    metrics.cacheRebuildFailure();
                 } finally {
-                    unLock(lockKey);
+                    unLock(lockKey, lockOwner);
                 }
             });
         }
@@ -297,17 +332,57 @@ public class CacheClient {
      * <p>注意：这是教学型简化锁。生产环境可使用唯一线程标识和 Lua 安全解锁，
      * 或直接使用 Redisson 的可重入锁和看门狗续期。
      */
-    private boolean tryLock(String key) {
+    private String tryLock(String key) {
+        String owner = UUID.randomUUID().toString();
         Boolean success = stringRedisTemplate.opsForValue()
-                .setIfAbsent(key, "1", RedisConstants.LOCK_SHOP_TTL, TimeUnit.SECONDS);
-        return BooleanUtil.isTrue(success);
+                .setIfAbsent(key, owner, RedisConstants.LOCK_SHOP_TTL, TimeUnit.SECONDS);
+        return BooleanUtil.isTrue(success) ? owner : null;
     }
 
     /**
      * 释放缓存重建锁。
      */
-    private void unLock(String key) {
-        stringRedisTemplate.delete(key);
+    private void unLock(String key, String owner) {
+        stringRedisTemplate.execute(UNLOCK_SCRIPT, Collections.singletonList(key), owner);
+    }
+
+    private <R, ID> R loadColdValue(String key, ID id, Function<ID, R> dbFallback,
+                                    Long time, TimeUnit unit, Class<R> type) {
+        String lockKey = RedisConstants.LOCK_SHOP_KEY + id;
+        String owner = tryLock(lockKey);
+        if (owner != null) {
+            try {
+                String doubleChecked = stringRedisTemplate.opsForValue().get(key);
+                if (StrUtil.isNotBlank(doubleChecked)) {
+                    RedisData data = JSONUtil.toBean(doubleChecked, RedisData.class);
+                    R cached = JSONUtil.toBean((JSONObject) data.getData(), type);
+                    localCache.put(key, cached);
+                    return cached;
+                }
+                metrics.cacheDatabaseLoad();
+                R value = dbFallback.apply(id);
+                setWithLogicalExpire(key, value, time, unit);
+                return value;
+            } finally {
+                unLock(lockKey, owner);
+            }
+        }
+
+        for (int attempt = 0; attempt < 4; attempt++) {
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50));
+            String rebuilt = stringRedisTemplate.opsForValue().get(key);
+            if (StrUtil.isNotBlank(rebuilt)) {
+                RedisData data = JSONUtil.toBean(rebuilt, RedisData.class);
+                R value = JSONUtil.toBean((JSONObject) data.getData(), type);
+                localCache.put(key, value);
+                return value;
+            }
+            if (rebuilt != null) {
+                return null;
+            }
+        }
+        metrics.cacheDatabaseLoad();
+        return dbFallback.apply(id);
     }
 
     /**

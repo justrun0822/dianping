@@ -9,7 +9,7 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
-import javax.annotation.Resource;
+import lombok.RequiredArgsConstructor;
 import java.util.List;
 
 /**
@@ -21,13 +21,10 @@ import java.util.List;
 @Slf4j
 @Component
 @Order(2)
+@RequiredArgsConstructor
 public class BloomFilterInitializer implements ApplicationRunner {
-
-    @Resource
-    private IShopService shopService;
-
-    @Resource
-    private RedisBloomFilter redisBloomFilter;
+    private final IShopService shopService;
+    private final RedisBloomFilter redisBloomFilter;
 
     /**
      * Spring Boot 完成 Bean 初始化后自动执行。

@@ -3,7 +3,7 @@ package com.hmdp.utils;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
-import javax.annotation.Resource;
+import lombok.RequiredArgsConstructor;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
  * 当前实现使用双重哈希生成多个位置，并将位图保存在 Redis 中，便于多个应用实例共享。
  */
 @Component
+@RequiredArgsConstructor
 public class RedisBloomFilter {
 
     /**
@@ -43,9 +44,7 @@ public class RedisBloomFilter {
      * 目标假阳性概率。1% 表示不存在的 ID 约有 1% 可能被判断为“可能存在”。
      */
     private static final double FALSE_POSITIVE_RATE = 0.01;
-
-    @Resource
-    private StringRedisTemplate stringRedisTemplate;
+    private final StringRedisTemplate stringRedisTemplate;
 
     /**
      * 将一个店铺 ID 加入过滤器。
