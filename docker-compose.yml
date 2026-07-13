@@ -9,6 +9,8 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-290390}
       MYSQL_DATABASE: dingping
+      MYSQL_USER: ${MYSQL_USERNAME:-hmdp}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-hmdp-dev-password}
       TZ: Asia/Shanghai
     command:
       --default-authentication-plugin=mysql_native_password
@@ -16,7 +18,11 @@ services:
       --collation-server=utf8mb4_unicode_ci
     volumes:
       - mysql-data:/var/lib/mysql
-      - ./src/main/resources/db/hmdp.sql:/docker-entrypoint-initdb.d/01-hmdp.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$${MYSQL_ROOT_PASSWORD} --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
 
   redis:
     image: redis:6.2
@@ -28,6 +34,11 @@ services:
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
 
   rabbitmq:
     image: rabbitmq:3-management
@@ -42,6 +53,11 @@ services:
       TZ: Asia/Shanghai
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
 
   backend:
     build:
@@ -50,32 +66,53 @@ services:
     container_name: dianping-backend
     restart: always
     depends_on:
-      - mysql
-      - redis
-      - rabbitmq
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     ports:
       - "8081:8081"
     environment:
       SPRING_PROFILES_ACTIVE: prod
-      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-290390}
+      # Root defaults preserve one-click startup for volumes created by older project versions.
+      MYSQL_USERNAME: ${MYSQL_USERNAME:-root}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-290390}
       RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-guest}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       REDISSON_ADDRESSES: ${REDISSON_ADDRESSES:-redis://redis:6379}
+      # 生产部署必须在 .env 中替换；默认值仅用于本地学习环境。
+      JWT_SECRET: ${JWT_SECRET:-aG1kcC1kZXYtand0LXNlY3JldC1jaGFuZ2UtbWUtMjAyNi0wNy0xMA==}
+      ADMIN_PHONE: ${ADMIN_PHONE:-13800138000}
+      UPLOAD_DIR: /data/uploads
       TZ: Asia/Shanghai
+    volumes:
+      - uploads-data:/data/uploads
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8081/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
 
   frontend:
-    image: nginx:1.27-alpine
+    build:
+      context: .
+      dockerfile: hmdp-frontend-vue/Dockerfile
+    image: dianping-frontend-vue:latest
     container_name: dianping-frontend
     restart: always
     depends_on:
       - backend
     ports:
-      - "8080:80"
+      - "8080:8080"
+
     volumes:
-      - ./hmdp-frontend:/usr/share/nginx/html:ro
-      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - uploads-data:/usr/share/nginx/html/uploads:ro
 
 volumes:
   mysql-data:
   redis-data:
   rabbitmq-data:
+  uploads-data:
