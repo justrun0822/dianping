@@ -7,14 +7,16 @@ import { getFollowStatus, toggleFollow } from '@/api/follow'
 import { mockBlogs } from '@/mock/data'
 import type { Blog, UserInfo } from '@/types'
 import { formatDate, splitImages } from '@/utils/format'
+import { mockEnabled } from '@/config/runtime'
 
 const route = useRoute()
 const router = useRouter()
 const id = Number(route.params.id)
-const blog = ref<Blog>(mockBlogs.find((item) => item.id === id) || mockBlogs[0])
+const mockBlog = mockBlogs.find((item) => item.id === id) || mockBlogs[0]
+const blog = ref<Blog | null>(mockEnabled ? mockBlog : null)
 const likedUsers = ref<UserInfo[]>([])
 const following = ref(false)
-const images = computed(() => splitImages(blog.value.images))
+const images = computed(() => blog.value ? splitImages(blog.value.images) : [])
 
 onMounted(async () => {
   try {
@@ -24,24 +26,31 @@ onMounted(async () => {
     likedUsers.value = await getBlogLikes(id)
   } catch {}
   try {
-    following.value = await getFollowStatus(blog.value.userId)
+    if (blog.value) following.value = await getFollowStatus(blog.value.userId)
   } catch {}
 })
 
 const like = async () => {
+  if (!blog.value) return
   const old = Boolean(blog.value.isLike)
   blog.value.isLike = !old
   blog.value.liked += old ? -1 : 1
   try {
     await toggleBlogLike(id)
-  } catch {}
+  } catch {
+    blog.value.isLike = old
+    blog.value.liked += old ? 1 : -1
+  }
 }
 
 const follow = async () => {
+  if (!blog.value) return
   const next = !following.value
   try {
     await toggleFollow(blog.value.userId, next)
-  } catch {}
+  } catch {
+    return
+  }
   following.value = next
   showSuccessToast(next ? '关注成功' : '已取消关注')
 }
@@ -50,6 +59,7 @@ const follow = async () => {
 <template>
   <div class="page-no-tabbar blog-detail-page">
     <van-nav-bar title="探店笔记" left-arrow fixed placeholder @click-left="router.back()" />
+    <template v-if="blog">
     <section class="author-bar">
       <van-image round width="44" height="44" fit="cover" :src="blog.icon" />
       <div>
@@ -113,6 +123,7 @@ const follow = async () => {
       <button><van-icon name="chat-o" /> {{ blog.comments || 0 }}</button>
       <button><van-icon name="share-o" /></button>
     </footer>
+    </template>
   </div>
 </template>
 

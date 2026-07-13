@@ -1,6 +1,6 @@
 import axios, { type AxiosRequestConfig } from 'axios'
 import { showFailToast } from 'vant'
-import type { ApiResponse } from '@/types'
+import { ApiError, type ApiResponse } from '@/types'
 import { getToken, removeToken } from '@/utils/auth'
 
 const client = axios.create({
@@ -10,20 +10,18 @@ const client = axios.create({
 
 client.interceptors.request.use((config) => {
   const token = getToken()
-  if (token) {
-    config.headers.authorization = token
-  }
+  if (token) config.headers.Authorization = `Bearer ${token}`
   return config
 })
 
 client.interceptors.response.use(
   (response) => response,
   (error) => {
-    const status = error.response?.status
-    if (status === 401) {
+    if (error.response?.status === 401) {
       removeToken()
       if (window.location.pathname !== '/login') {
-        window.location.href = `/login?redirect=${encodeURIComponent(window.location.pathname)}`
+        const fullPath = `${window.location.pathname}${window.location.search}${window.location.hash}`
+        window.location.href = `/login?redirect=${encodeURIComponent(fullPath)}`
       }
     }
     return Promise.reject(error)
@@ -34,15 +32,27 @@ export async function request<T>(config: AxiosRequestConfig): Promise<T> {
   try {
     const response = await client.request<ApiResponse<T>>(config)
     if (!response.data.success) {
-      throw new Error(response.data.errorMsg || '请求失败')
+      throw new ApiError(
+        response.data.errorMsg || '请求失败',
+        response.status,
+        response.data.errorCode,
+        response.data.requestId,
+      )
     }
     return response.data.data
   } catch (error) {
-    if (axios.isAxiosError(error) && !error.response) {
-      throw error
-    }
-    const message = error instanceof Error ? error.message : '网络异常，请稍后重试'
+    if (axios.isAxiosError(error) && !error.response) throw error
+
+    const response = axios.isAxiosError<ApiResponse<unknown>>(error) ? error.response : undefined
+    const message = response?.data?.errorMsg
+      || (response?.status === 403 ? '没有权限执行此操作' : undefined)
+      || (response?.status === 429 ? '请求过于频繁，请稍后重试' : undefined)
+      || (error instanceof Error ? error.message : '网络异常，请稍后重试')
     showFailToast(message)
+
+    if (response) {
+      throw new ApiError(message, response.status, response.data.errorCode, response.data.requestId)
+    }
     throw error
   }
 }

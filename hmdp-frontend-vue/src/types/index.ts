@@ -3,6 +3,8 @@ export interface ApiResponse<T> {
   errorMsg?: string
   data: T
   total?: number
+  errorCode?: string
+  requestId?: string
 }
 
 export interface UserInfo {
@@ -10,6 +12,19 @@ export interface UserInfo {
   nickName: string
   icon?: string
   phone?: string
+  role?: 'USER' | 'ADMIN'
+}
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status?: number,
+    public readonly errorCode?: string,
+    public readonly requestId?: string,
+  ) {
+    super(message)
+    this.name = 'ApiError'
+  }
 }
 
 export interface LoginForm {

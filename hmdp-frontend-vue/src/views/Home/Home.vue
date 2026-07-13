@@ -7,11 +7,12 @@ import { getShopTypes, getShopsByType } from '@/api/shop'
 import { mockShops, mockShopTypes } from '@/mock/data'
 import type { Shop, ShopType } from '@/types'
 import { useAppStore } from '@/stores/app'
+import { mockEnabled } from '@/config/runtime'
 
 const router = useRouter()
 const appStore = useAppStore()
-const types = ref<ShopType[]>(mockShopTypes)
-const shops = ref<Shop[]>(mockShops)
+const types = ref<ShopType[]>(mockEnabled ? mockShopTypes : [])
+const shops = ref<Shop[]>(mockEnabled ? mockShops : [])
 const keyword = ref('')
 const banners = [
   {
@@ -34,8 +35,8 @@ onMounted(async () => {
     types.value = (await getShopTypes()).slice(0, 8)
     shops.value = await getShopsByType(types.value[0]?.id || 1, 1)
   } catch {
-    types.value = mockShopTypes
-    shops.value = mockShops
+    types.value = mockEnabled ? mockShopTypes : []
+    shops.value = mockEnabled ? mockShops : []
   }
 })
 

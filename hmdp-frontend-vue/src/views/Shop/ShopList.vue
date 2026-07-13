@@ -6,6 +6,7 @@ import EmptyView from '@/components/EmptyView.vue'
 import { getShopsByType } from '@/api/shop'
 import { mockShops } from '@/mock/data'
 import type { Shop } from '@/types'
+import { mockEnabled } from '@/config/runtime'
 
 const route = useRoute()
 const router = useRouter()
@@ -23,7 +24,7 @@ const load = async () => {
     shops.value.push(...data)
     finished.value = data.length < 5
   } catch {
-    shops.value = current.value === 1 ? mockShops : shops.value
+    if (mockEnabled && current.value === 1) shops.value = mockShops
     finished.value = true
   } finally {
     loading.value = false

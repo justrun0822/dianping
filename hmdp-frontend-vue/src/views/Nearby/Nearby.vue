@@ -8,10 +8,11 @@ import { getShopsByType } from '@/api/shop'
 import { mockShops } from '@/mock/data'
 import type { Shop } from '@/types'
 import { useAppStore } from '@/stores/app'
+import { mockEnabled } from '@/config/runtime'
 
 const router = useRouter()
 const appStore = useAppStore()
-const shops = ref<Shop[]>(mockShops)
+const shops = ref<Shop[]>(mockEnabled ? mockShops : [])
 const locating = ref(false)
 const radius = ref(5)
 
@@ -24,7 +25,7 @@ const loadNearby = async () => {
       appStore.location.y,
     )
   } catch {
-    shops.value = mockShops
+    shops.value = mockEnabled ? mockShops : []
   }
 }
 

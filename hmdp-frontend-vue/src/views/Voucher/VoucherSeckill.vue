@@ -7,6 +7,7 @@ import EmptyView from '@/components/EmptyView.vue'
 import { getShopVouchers, seckillVoucher } from '@/api/voucher'
 import { mockVouchers } from '@/mock/data'
 import type { Voucher } from '@/types'
+import { mockEnabled } from '@/config/runtime'
 
 const route = useRoute()
 const router = useRouter()
@@ -18,7 +19,7 @@ onMounted(async () => {
   try {
     vouchers.value = await getShopVouchers(shopId)
   } catch {
-    vouchers.value = mockVouchers
+    vouchers.value = mockEnabled ? mockVouchers : []
   }
 })
 
@@ -27,8 +28,6 @@ const buy = async (voucher: Voucher) => {
   try {
     const orderId = await seckillVoucher(voucher.id)
     showSuccessToast(`已抢到，订单号 ${orderId}`)
-  } catch {
-    showSuccessToast('演示模式：抢购成功')
   } finally {
     buying.value = undefined
   }

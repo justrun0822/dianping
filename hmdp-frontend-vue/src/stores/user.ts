@@ -22,13 +22,6 @@ export const useUserStore = defineStore('user', () => {
     return user.value
   }
 
-  const loginAsDemo = (demoUser: UserInfo) => {
-    const demoToken = 'mock-demo-token'
-    token.value = demoToken
-    user.value = demoUser
-    setToken(demoToken)
-  }
-
   const logout = async () => {
     try {
       await userApi.logout()
@@ -40,5 +33,5 @@ export const useUserStore = defineStore('user', () => {
     removeToken()
   }
 
-  return { token, user, isLoggedIn, login, loginAsDemo, fetchUser, logout }
+  return { token, user, isLoggedIn, login, fetchUser, logout }
 })

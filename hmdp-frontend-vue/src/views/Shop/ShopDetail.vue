@@ -9,16 +9,18 @@ import { getShopVouchers, seckillVoucher } from '@/api/voucher'
 import { mockBlogs, mockShops, mockVouchers } from '@/mock/data'
 import type { Blog, Shop, Voucher } from '@/types'
 import { firstImage, formatScore, splitImages } from '@/utils/format'
+import { mockEnabled } from '@/config/runtime'
 
 const route = useRoute()
 const router = useRouter()
 const id = Number(route.params.id)
-const shop = ref<Shop>(mockShops.find((item) => item.id === id) || mockShops[0])
-const vouchers = ref<Voucher[]>(mockVouchers)
-const blogs = ref<Blog[]>(mockBlogs.filter((item) => item.shopId === id))
+const mockShop = mockShops.find((item) => item.id === id) || mockShops[0]
+const shop = ref<Shop | null>(mockEnabled ? mockShop : null)
+const vouchers = ref<Voucher[]>(mockEnabled ? mockVouchers : [])
+const blogs = ref<Blog[]>(mockEnabled ? mockBlogs.filter((item) => item.shopId === id) : [])
 const favorite = ref(false)
 const buying = ref<number>()
-const gallery = computed(() => splitImages(shop.value.images))
+const gallery = computed(() => shop.value ? splitImages(shop.value.images) : [])
 
 onMounted(async () => {
   try {
@@ -27,7 +29,7 @@ onMounted(async () => {
   try {
     vouchers.value = await getShopVouchers(id)
   } catch {}
-  if (!blogs.value.length) blogs.value = mockBlogs.slice(0, 2)
+  if (mockEnabled && !blogs.value.length) blogs.value = mockBlogs.slice(0, 2)
 })
 
 const buy = async (voucher: Voucher) => {
@@ -35,8 +37,6 @@ const buy = async (voucher: Voucher) => {
   try {
     const orderId = await seckillVoucher(voucher.id)
     showSuccessToast(`抢购成功，订单号 ${orderId}`)
-  } catch {
-    showSuccessToast('演示抢购成功')
   } finally {
     buying.value = undefined
   }
@@ -57,7 +57,7 @@ const buy = async (voucher: Voucher) => {
       </button>
     </div>
 
-    <section class="shop-summary">
+    <section v-if="shop" class="shop-summary">
       <div class="summary-title">
         <h1>{{ shop.name }}</h1>
         <span>{{ shop.area }}</span>
@@ -84,7 +84,7 @@ const buy = async (voucher: Voucher) => {
       </div>
     </section>
 
-    <section class="detail-section">
+    <section v-if="shop" class="detail-section">
       <div class="section-heading">
         <h2>优惠团购</h2>
         <span @click="router.push(`/vouchers/${shop.id}`)">全部 <van-icon name="arrow" /></span>

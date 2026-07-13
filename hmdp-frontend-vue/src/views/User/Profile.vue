@@ -3,7 +3,6 @@ import { onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import BottomTabbar from '@/components/BottomTabbar.vue'
 import { useUserStore } from '@/stores/user'
-import { mockUser } from '@/mock/data'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -12,9 +11,7 @@ onMounted(async () => {
   if (userStore.user) return
   try {
     await userStore.fetchUser()
-  } catch {
-    userStore.loginAsDemo(mockUser)
-  }
+  } catch {}
 })
 
 const exit = async () => {
@@ -43,11 +40,11 @@ const menus = [
           width="76"
           height="76"
           fit="cover"
-          :src="userStore.user?.icon || mockUser.icon"
+          :src="userStore.user?.icon || ''"
         />
         <div>
-          <h1>{{ userStore.user?.nickName || mockUser.nickName }}</h1>
-          <p>{{ userStore.user?.phone || mockUser.phone }}</p>
+          <h1>{{ userStore.user?.nickName || '加载中' }}</h1>
+          <p>{{ userStore.user?.phone || '' }}</p>
           <span>普通会员 · 再消费 2 次升级</span>
         </div>
         <van-icon name="arrow" />

@@ -6,6 +6,7 @@ import BlogCard from '@/components/BlogCard.vue'
 import { getHotBlogs, toggleBlogLike } from '@/api/blog'
 import { mockBlogs } from '@/mock/data'
 import type { Blog } from '@/types'
+import { mockEnabled } from '@/config/runtime'
 
 const router = useRouter()
 const blogs = ref<Blog[]>([])
@@ -20,7 +21,7 @@ const load = async () => {
     blogs.value.push(...data)
     finished.value = data.length < 5
   } catch {
-    blogs.value = current.value === 1 ? mockBlogs : blogs.value
+    if (mockEnabled && current.value === 1) blogs.value = mockBlogs
     finished.value = true
   } finally {
     current.value++
@@ -35,7 +36,8 @@ const like = async (blog: Blog) => {
   try {
     await toggleBlogLike(blog.id)
   } catch {
-    // mock 模式保留本地交互效果。
+    blog.isLike = previous
+    blog.liked += previous ? 1 : -1
   }
 }
 

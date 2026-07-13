@@ -5,16 +5,19 @@ import { showSuccessToast } from 'vant'
 import { toggleFollow } from '@/api/follow'
 import { mockFollowUsers } from '@/mock/data'
 import type { FollowUser } from '@/types'
+import { mockEnabled } from '@/config/runtime'
 
 const router = useRouter()
-const users = ref<FollowUser[]>(structuredClone(mockFollowUsers))
+const users = ref<FollowUser[]>(mockEnabled ? structuredClone(mockFollowUsers) : [])
 const active = ref(0)
 
 const changeFollow = async (user: FollowUser) => {
   const next = !user.isFollow
   try {
     await toggleFollow(user.id, next)
-  } catch {}
+  } catch {
+    return
+  }
   user.isFollow = next
   showSuccessToast(next ? '关注成功' : '已取消关注')
 }

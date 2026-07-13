@@ -31,3 +31,7 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Frontend test artifacts ###
+hmdp-frontend-vue/test-results/
+hmdp-frontend-vue/playwright-report/
