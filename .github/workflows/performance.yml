@@ -1,0 +1,72 @@
+name: Performance evidence
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: Evidence scenario to run
+        required: true
+        default: shop-cache
+        type: choice
+        options:
+          - shop-cache
+          - shop-cache-cold
+          - seckill
+          - auth-refresh
+          - uv-capacity
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      MYSQL_ROOT_PASSWORD: perf-root-password
+      MYSQL_USERNAME: hmdp
+      MYSQL_PASSWORD: perf-mysql-password
+      RABBITMQ_USERNAME: hmdp
+      RABBITMQ_PASSWORD: perf-rabbit-password
+      REDIS_PASSWORD: ""
+      JWT_SECRET: cGVyZi1hY2Nlc3Mtand0LXNlY3JldC1sb25nZXItdGhhbi0zMi1ieXRlcw==
+      JWT_REFRESH_SECRET: cGVyZi1yZWZyZXNoLWp3dC1zZWNyZXQtZGlmZmVyZW50LWFuZC1sb25n
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Validate performance Compose
+        run: docker compose -f docker-compose.yml -f docker-compose.perf.yml config --quiet
+      - name: Start Redis for capacity experiment
+        if: inputs.scenario == 'uv-capacity'
+        run: docker compose -f docker-compose.yml -f docker-compose.perf.yml up -d redis
+      - name: Run HLL and Bitmap capacity experiment
+        if: inputs.scenario == 'uv-capacity'
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p perf/results
+          mvn -Dhmdp.capacity=true -Dhmdp.capacity.redisPort=16380 -Dhmdp.capacity.samples=1000000 -Dtest=UvCapacityExperimentTest test | tee perf/results/uv-capacity.txt
+      - name: Start isolated application stack
+        if: inputs.scenario != 'uv-capacity'
+        run: docker compose -f docker-compose.yml -f docker-compose.perf.yml up -d --build mysql redis rabbitmq backend frontend
+      - name: Run warm-up and three formal k6 runs
+        if: inputs.scenario != 'uv-capacity'
+        shell: bash
+        run: bash perf/run-three.sh "${{ inputs.scenario }}"
+      - name: Capture service logs after failure
+        if: failure()
+        run: docker compose -f docker-compose.yml -f docker-compose.perf.yml logs --no-color > perf/results/compose.log
+      - name: Upload measured evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-${{ inputs.scenario }}-${{ github.run_id }}
+          path: perf/results/
+          if-no-files-found: warn
+      - name: Stop isolated stack
+        if: always()
+        run: docker compose -f docker-compose.yml -f docker-compose.perf.yml --profile perf down

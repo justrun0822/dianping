@@ -1,0 +1,60 @@
+services:
+  mysql:
+    container_name: dianping-perf-mysql
+    ports: !reset []
+
+  redis:
+    container_name: dianping-perf-redis
+    ports:
+      - "16380:6379"
+
+  rabbitmq:
+    container_name: dianping-perf-rabbitmq
+    ports: !reset []
+
+  backend:
+    container_name: dianping-perf-backend
+    image: dianping-perf-backend:latest
+    ports:
+      - "18081:8081"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      JWT_REFRESH_COOKIE_SECURE: "false"
+
+  frontend:
+    container_name: dianping-perf-frontend
+    image: dianping-perf-frontend:latest
+    ports:
+      - "18080:8080"
+
+  k6:
+    image: grafana/k6:0.54.0
+    container_name: dianping-perf-k6
+    profiles: ["perf"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      BASE_URL: ${PERF_BASE_URL:-http://frontend:8080}
+      SCENARIO: ${SCENARIO:-shop-cache}
+      RUN_ID: ${RUN_ID:-manual}
+    volumes:
+      - ./perf/k6:/scripts:ro
+      - ./perf/data:/data:ro
+      - ./perf/results:/results
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        k6 run
+        --summary-export=/results/$${SCENARIO}-$${RUN_ID}.json
+        /scripts/$${SCENARIO}.js
+
+volumes:
+  mysql-data:
+    name: dianping-perf-mysql-data
+  redis-data:
+    name: dianping-perf-redis-data
+  rabbitmq-data:
+    name: dianping-perf-rabbitmq-data
+  uploads-data:
+    name: dianping-perf-uploads-data

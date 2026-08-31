@@ -35,3 +35,9 @@ build/
 ### Frontend test artifacts ###
 hmdp-frontend-vue/test-results/
 hmdp-frontend-vue/playwright-report/
+
+### Performance credentials and generated evidence ###
+perf/data/*.json
+!perf/data/*.example.json
+perf/results/*
+!perf/results/.gitkeep

@@ -1,26 +1,40 @@
-# 简历上展示黑马点评
+# 黑马点评（当前实现）
 
 ## 项目描述
 
-黑马点评项目是一个springboot开发的前后端分离项目，使用了redis集群、tomcat集群、MySQL集群提高服务性能。类似于大众点评，实现了短信登录、商户查询缓存、优惠卷秒杀、附近的商户、UV统计、用户签到、好友关注、达人探店  八个部分形成了闭环。其中重点使用了分布式锁实现了一人一单功能、项目中大量使用了Redis 的知识。
+这是一个仿大众点评的前后端分离本地生活服务平台，后端采用 Spring Boot、Spring
+Security、MyBatis-Plus、MySQL、Redis、RabbitMQ 与 Redisson，前端采用 Vue 3、
+TypeScript、Vant 和 Nginx。当前实现覆盖登录认证、店铺详情缓存、附近商户、关注与共同
+关注、探店发布/点赞/评论/热榜、秒杀异步下单、签到和 UV 统计。
 
-## 所用技术
+## 当前可核验能力
 
-*SpringBoot+nginx+MySql+Lombok+MyBatis-Plus+Hutool+Redis*
+- 认证：单个 Spring Security JWT 过滤器，Access/Refresh 双 Token；Refresh 使用独立
+  密钥、HttpOnly Cookie、Redis `jti` 会话和 Lua 原子轮换，前端只对
+  `ACCESS_TOKEN_EXPIRED` 执行 single-flight 静默续期及一次请求重放。
+- 店铺详情缓存：Caffeine → Redis → MySQL，包含空值缓存、随机 TTL、逻辑过期、
+  owner-safe Lua 解锁、冷缓存双检与有界等待；Bloom Filter 使用配置化容量/误判率和
+  临时 Bitmap 原子切换。该方案只描述店铺详情，不扩大为全部商户查询。
+- 秒杀：Redis Lua 原子预扣与一人一单预检，RabbitMQ 持久消息、Publisher Confirm、
+  手工 ACK、重试和 DLQ，消费端使用 `voucherId:userId` 粒度 RLock；数据库以
+  `stock > 0` 条件更新和唯一索引兜底，不使用冲突率更高的旧值 CAS。
+- Redis 派生索引：应用启动时从 MySQL 分页重建 GEO、关注 Set 和日/周/月博客热榜，
+  通过临时 Key 切换稳定 Key；店铺、关注、点赞和评论在写入后增量维护。
+- 数据结构：ZSet 保存点赞时间序列与博客热榜，Bitmap 保存签到并支持跨月连续签到，
+  HLL 按日记录 UV 且设置历史 Key 保留期。
+- 锁演示：默认单 Redis 使用普通 RLock；`docker-compose.multilock.yml` 只演示三套独立
+  Redis 的 MultiLock 语义，不宣称解决 Redis 主从复制一致性。
 
-使用 Redis 解决了在集群模式下的 Session共享问题,使用拦截器实现用户的登录校验和权限刷新
+需求、设计、任务与本机验证边界见
+[`specs/dianping-verifiable-high-concurrency`](specs/dianping-verifiable-high-concurrency/)，
+性能复现实验见 [`perf/README.md`](perf/README.md)。当前没有写入任何未经运行的
+“500ms→50ms”“内存降低 99%”或固定 HLL 内存数字。
 
-基于Cache Aside模式解决数据库与缓存的一致性问题
+## 历史学习笔记（非当前实现证据）
 
-使用 Redis 对高频访问的信息进行缓存，降低了数据库查询的压力,解决了缓存穿透、雪崩、击穿问题使用 Redis + Lua脚
-
-本实现对用户秒杀资格的预检，同时用乐观锁解决秒杀产生的超卖问题
-
-使用Redis分布式锁解决了在集群模式下一人一单的线程安全问题
-
-基于stream结构作为消息队列,实现异步秒杀下单
-
-使用Redis的 ZSet 数据结构实现了点赞排行榜功能,使用Set 集合实现关注、共同关注功能 
+以下内容保留原项目的学习过程，其中涉及 Session 双拦截器、Redis Stream、旧值 CAS、
+集群和固定性能数字的段落可能已经过时。简历、面试和验收应以上面的当前实现、代码测试与
+验证报告为准。
 
 # 黑马点评项目 亮点难点
 

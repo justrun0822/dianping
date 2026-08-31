@@ -42,7 +42,11 @@ jobs:
           RABBITMQ_USERNAME: hmdp
           RABBITMQ_PASSWORD: ci-rabbit-password
           JWT_SECRET: Y2ktand0LXNlY3JldC1tdXN0LWJlLWF0LWxlYXN0LTMyLWJ5dGVz
-        run: docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet
+          JWT_REFRESH_SECRET: Y2ktcmVmcmVzaC1qd3Qtc2VjcmV0LW11c3QtYmUtZGlmZmVyZW50LWFuZC1sb25n
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.perf.yml config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.multilock.yml config --quiet
       - name: Build container images
         run: docker compose build backend frontend
       - name: Scan backend image
