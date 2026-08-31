@@ -2,7 +2,6 @@ package com.hmdp.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.util.RandomUtil;
-import com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.dto.LoginFormDTO;
 import com.hmdp.dto.Result;
@@ -10,24 +9,28 @@ import com.hmdp.dto.UserDTO;
 import com.hmdp.entity.User;
 import com.hmdp.mapper.UserMapper;
 import com.hmdp.service.IUserService;
-import com.hmdp.utils.*;
+import com.hmdp.service.VerificationCodeRateLimiter;
+import com.hmdp.utils.JwtService;
+import com.hmdp.utils.RedisConstants;
+import com.hmdp.utils.RegexUtils;
+import com.hmdp.utils.SystemConstants;
+import com.hmdp.utils.UserHolder;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.connection.BitFieldSubCommands;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
-
-import lombok.RequiredArgsConstructor;
-import com.hmdp.service.VerificationCodeRateLimiter;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.transaction.annotation.Transactional;
-import java.time.LocalDate;
+
 import java.time.LocalDateTime;
+import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
-import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
+import static com.hmdp.utils.RedisConstants.SECURITY_BOOTSTRAP_ADMIN_LOCK;
 import static com.hmdp.utils.RedisConstants.USER_SIGN_KEY;
 
 /**
@@ -133,7 +136,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         if ("USER".equals(user.getRole())
                 && phone.equals(bootstrapAdminPhone)
                 && Boolean.TRUE.equals(stringRedisTemplate.opsForValue().setIfAbsent(
-                        "security:bootstrap-admin-lock", "1", 30, TimeUnit.SECONDS))) {
+                        SECURITY_BOOTSTRAP_ADMIN_LOCK, "1", 30, TimeUnit.SECONDS))) {
             // The Redis NX lock serializes the one-time grant across all backend instances.
             if (query().eq("role", "ADMIN").count() == 0
                     && update().set("role", "ADMIN").eq("id", user.getId()).update()) {
@@ -171,43 +174,45 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
 
     @Override
     public Result signCount() {
-        //1.获取当前登录用户
+        return signCount(LocalDate.now());
+    }
+
+    /** Visible for deterministic month-boundary tests. */
+    Result signCount(LocalDate today) {
         Long userId = UserHolder.getUser().getId();
-        //2.获取日期
-        LocalDateTime now = LocalDateTime.now();
-        //3.拼接key
-        String keySuffix = now.format(DateTimeFormatter.ofPattern(":yyyyMM"));
-        String key = USER_SIGN_KEY + userId + keySuffix;
-        //4.获取今天是这个月的第几天
-        int dayOfMonth = now.getDayOfMonth();
-        //5.获取本月截止今天为止所有的签到记录，返回的是一个十进制的数字
-        List<Long> result = stringRedisTemplate.opsForValue()
-                .bitField(key, BitFieldSubCommands.create()
-                        .get(BitFieldSubCommands.BitFieldType.unsigned(dayOfMonth))
-                        .valueAt(0));
-        if (result == null || result.isEmpty()) {
-            //没有任何签到结果
-            return Result.ok(0);
-        }
-        Long num = result.get(0);
-        if (num == 0 || num == null) {
-            return Result.ok(0);
-        }
-        //6.循坏遍历
-        int count = 0;
-        while (true) {
-            //让这个数字与1做与运算，得到数字的最后一个bit位，判断这个bit是否为0
-            if ((num & 1) == 0) {
-                //如果为0，未签到
+        YearMonth month = YearMonth.from(today);
+        int daysToRead = today.getDayOfMonth();
+        int total = 0;
+
+        // Continue into the previous month only when every inspected day in the
+        // current segment was signed. A missing bit naturally terminates the streak.
+        for (int inspectedMonths = 0; inspectedMonths < 1200; inspectedMonths++) {
+            String key = USER_SIGN_KEY + userId + month.format(
+                    DateTimeFormatter.ofPattern(":yyyyMM"));
+            List<Long> result = stringRedisTemplate.opsForValue()
+                    .bitField(key, BitFieldSubCommands.create()
+                            .get(BitFieldSubCommands.BitFieldType.unsigned(daysToRead))
+                            .valueAt(0));
+            long bits = result == null || result.isEmpty() || result.get(0) == null
+                    ? 0L : result.get(0);
+            int currentSegment = trailingOnes(bits, daysToRead);
+            total += currentSegment;
+            if (currentSegment < daysToRead) {
                 break;
-            } else {
-                //如果不为0，已签到，计算器+1
-                count++;
-                //把数字右移一位，抛弃最后一个bit位，继续下一个bit位
-                num >>>= 1;
             }
+            month = month.minusMonths(1);
+            daysToRead = month.lengthOfMonth();
         }
-        return Result.ok(count);
+        return Result.ok(total);
+    }
+
+    private int trailingOnes(long bits, int limit) {
+        int count = 0;
+        while (count < limit && (bits & 1L) == 1L) {
+            count++;
+            bits >>>= 1;
+        }
+        return count;
 
     }
 
