@@ -41,6 +41,7 @@ redis.call('hset', reservationKey,
     'voucherId', voucherId,
     'userId', userId,
     'status', 'PENDING',
+    'publishAttempts', '0',
     'createdAt', now,
     'updatedAt', now)
 redis.call('expire', reservationKey, 86400)

@@ -4,6 +4,7 @@ import cn.hutool.json.JSONUtil;
 import com.hmdp.entity.VoucherOrder;
 import com.hmdp.config.BusinessMetrics;
 import com.hmdp.exception.PermanentOrderException;
+import com.hmdp.exception.LockBusyException;
 import com.hmdp.service.IVoucherOrderService;
 import com.rabbitmq.client.Channel;
 import lombok.extern.slf4j.Slf4j;
@@ -22,6 +23,7 @@ public class SeckillVoucherListener {
             .maxAttempts(3)
             .exponentialBackoff(100, 2, 1000)
             .notRetryOn(PermanentOrderException.class)
+            .notRetryOn(LockBusyException.class)
             .build();
 
     private final IVoucherOrderService voucherOrderService;
@@ -43,14 +45,18 @@ public class SeckillVoucherListener {
                 return null;
             });
             channel.basicAck(deliveryTag, false);
+        } catch (LockBusyException e) {
+            metrics.seckillLockBusy();
+            log.info("Voucher-order lock is busy; message will be requeued");
+            channel.basicNack(deliveryTag, false, true);
         } catch (PermanentOrderException e) {
             String body = new String(message.getBody(), StandardCharsets.UTF_8);
             VoucherOrder voucherOrder = JSONUtil.toBean(body, VoucherOrder.class);
-            voucherOrderService.cancelReservation(voucherOrder);
-            metrics.seckillCompensation();
-            log.warn("Voucher order permanently rejected and compensated, orderId={}",
+            log.warn("Voucher order permanently rejected; routing to dead-letter queue, orderId={}",
                     voucherOrder.getId());
-            channel.basicAck(deliveryTag, false);
+            // The DLQ consumer owns compensation. Keeping one compensation path makes
+            // permanent failures observable and prevents an ACK-before-compensation gap.
+            channel.basicReject(deliveryTag, false);
         } catch (Exception e) {
             metrics.mqRetryExhausted();
             log.error("Failed after 3 attempts; voucher order routed to dead-letter queue", e);

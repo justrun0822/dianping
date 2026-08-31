@@ -6,12 +6,14 @@ import com.hmdp.dto.Result;
 import com.hmdp.dto.VoucherOrderStatusDTO;
 import com.hmdp.entity.VoucherOrder;
 import com.hmdp.exception.PermanentOrderException;
+import com.hmdp.exception.LockBusyException;
 import com.hmdp.mapper.VoucherOrderMapper;
 import com.hmdp.service.ISeckillVoucherService;
 import com.hmdp.service.IVoucherOrderService;
 import com.hmdp.utils.RedisIdWorker;
 import com.hmdp.utils.RedisConstants;
 import com.hmdp.utils.UserHolder;
+import com.hmdp.utils.DistributedLockManager;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -23,6 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.amqp.core.MessageDeliveryMode;
+import org.redisson.api.RLock;
 
 import lombok.RequiredArgsConstructor;
 import java.util.Collections;
@@ -84,6 +88,7 @@ public class VoucherOrderServiceImpl
     private final RabbitTemplate rabbitTemplate;
     private final RedisIdWorker redisIdWorker;
     private final StringRedisTemplate stringRedisTemplate;
+    private final DistributedLockManager distributedLockManager;
 
     /**
      * 接收秒杀请求并异步创建订单。
@@ -188,7 +193,14 @@ public class VoucherOrderServiceImpl
 
             // X 为秒杀交换机，XA 为路由键；订单对象序列化为 JSON 后发送。
             rabbitTemplate.convertAndSend(
-                    "X", "XA", JSONUtil.toJsonStr(order), correlationData);
+                    "X",
+                    "XA",
+                    JSONUtil.toJsonStr(order),
+                    message -> {
+                        message.getMessageProperties().setDeliveryMode(MessageDeliveryMode.PERSISTENT);
+                        return message;
+                    },
+                    correlationData);
 
         } catch (RuntimeException e) {
             throw e;
@@ -210,6 +222,29 @@ public class VoucherOrderServiceImpl
     @Override
     @Transactional
     public void createVoucherOrder(VoucherOrder voucherOrder) {
+        RLock lock = distributedLockManager.getLock(
+                "lock:order:" + voucherOrder.getVoucherId() + ":" + voucherOrder.getUserId());
+        boolean locked;
+        try {
+            // No lease time is supplied: Redisson's watchdog renews the lock while this thread owns it.
+            locked = lock.tryLock(2, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new LockBusyException("Interrupted while waiting for voucher-order lock", e);
+        }
+        if (!locked) {
+            throw new LockBusyException("Voucher-order lock is busy");
+        }
+        try {
+            createVoucherOrderWhileLocked(voucherOrder);
+        } finally {
+            if (lock.isHeldByCurrentThread()) {
+                lock.unlock();
+            }
+        }
+    }
+
+    private void createVoucherOrderWhileLocked(VoucherOrder voucherOrder) {
         // 订单主键保证同一条消息重复投递时不会重复扣减库存。
         if (getById(voucherOrder.getId()) != null) {
             markReservation(voucherOrder.getId(), "SUCCEEDED");
@@ -305,6 +340,10 @@ public class VoucherOrderServiceImpl
      */
     @Override
     public void cancelReservation(VoucherOrder voucherOrder) {
+        if (getById(voucherOrder.getId()) != null) {
+            markReservation(voucherOrder.getId(), "SUCCEEDED");
+            return;
+        }
         compensateReservation(voucherOrder.getVoucherId(), voucherOrder.getUserId(),
                 voucherOrder.getId());
     }
@@ -341,11 +380,27 @@ public class VoucherOrderServiceImpl
                     orderId.toString());
             return;
         }
-        if (!"PENDING".equals(String.valueOf(reservation.get("status")))) {
+        if (getById(orderId) != null) {
+            markReservation(orderId, "SUCCEEDED");
+            return;
+        }
+        String status = String.valueOf(reservation.get("status"));
+        if (!"PENDING".equals(status) && !"PUBLISHED".equals(status)) {
             stringRedisTemplate.opsForZSet().remove(RedisConstants.SECKILL_PENDING_KEY,
                     orderId.toString());
             return;
         }
+        long attempts = parseLong(reservation.get("publishAttempts"));
+        if (attempts >= 5L) {
+            VoucherOrder exhausted = new VoucherOrder()
+                    .setId(orderId)
+                    .setVoucherId(Long.valueOf(String.valueOf(reservation.get("voucherId"))))
+                    .setUserId(Long.valueOf(String.valueOf(reservation.get("userId"))));
+            cancelReservation(exhausted);
+            return;
+        }
+        stringRedisTemplate.opsForHash().increment(
+                RedisConstants.SECKILL_RESERVATION_KEY + orderId, "publishAttempts", 1L);
         VoucherOrder order = new VoucherOrder()
                 .setId(orderId)
                 .setVoucherId(Long.valueOf(String.valueOf(reservation.get("voucherId"))))
@@ -380,8 +435,26 @@ public class VoucherOrderServiceImpl
         stringRedisTemplate.opsForHash().put(key, "updatedAt",
                 String.valueOf(System.currentTimeMillis()));
         stringRedisTemplate.expire(key, 1, TimeUnit.DAYS);
-        stringRedisTemplate.opsForZSet().remove(RedisConstants.SECKILL_PENDING_KEY,
-                orderId.toString());
+        if ("SUCCEEDED".equals(status) || "FAILED".equals(status)) {
+            stringRedisTemplate.opsForZSet().remove(RedisConstants.SECKILL_PENDING_KEY,
+                    orderId.toString());
+        } else {
+            stringRedisTemplate.opsForZSet().add(
+                    RedisConstants.SECKILL_PENDING_KEY,
+                    orderId.toString(),
+                    System.currentTimeMillis());
+        }
+    }
+
+    private long parseLong(Object value) {
+        if (value == null) {
+            return 0L;
+        }
+        try {
+            return Long.parseLong(String.valueOf(value));
+        } catch (NumberFormatException ignored) {
+            return 0L;
+        }
     }
 
     private void assertOrderOwner(Long ownerId) {

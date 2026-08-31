@@ -1,0 +1,42 @@
+services:
+  redis-lock-2:
+    image: redis:6.2
+    restart: unless-stopped
+    ports:
+      - "6381:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-lock-2-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis-lock-3:
+    image: redis:6.2
+    restart: unless-stopped
+    ports:
+      - "6382:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-lock-3-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    depends_on:
+      redis-lock-2:
+        condition: service_healthy
+      redis-lock-3:
+        condition: service_healthy
+    environment:
+      # Three independent Redis masters are used only to demonstrate MultiLock semantics.
+      REDISSON_ADDRESSES: redis://redis:6379,redis://redis-lock-2:6379,redis://redis-lock-3:6379
+
+volumes:
+  redis-lock-2-data:
+  redis-lock-3-data:

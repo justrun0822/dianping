@@ -41,7 +41,7 @@ public class SeckillDataInitializer implements ApplicationRunner {
                 .list();
         for (VoucherOrder order : orders) {
             stringRedisTemplate.opsForHash().put(
-                    "seckill:order-map:" + order.getVoucherId(),
+                    RedisConstants.SECKILL_ORDER_MAP_KEY + order.getVoucherId(),
                     order.getUserId().toString(),
                     order.getId().toString());
         }
