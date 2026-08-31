@@ -16,6 +16,8 @@ spring:
 hmdp:
   jwt:
     secret: ${JWT_SECRET}
+    refresh-secret: ${JWT_REFRESH_SECRET}
+    refresh-cookie-secure: true
   auth:
     log-verification-code: false
   upload:

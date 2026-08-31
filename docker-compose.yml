@@ -63,6 +63,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    image: dianping-backend:latest
     container_name: dianping-backend
     restart: always
     depends_on:
@@ -85,6 +86,7 @@ services:
       REDISSON_ADDRESSES: ${REDISSON_ADDRESSES:-redis://redis:6379}
       # 生产部署必须在 .env 中替换；默认值仅用于本地学习环境。
       JWT_SECRET: ${JWT_SECRET:-aG1kcC1kZXYtand0LXNlY3JldC1jaGFuZ2UtbWUtMjAyNi0wNy0xMA==}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-aG1kcC1kZXYtcmVmcmVzaC1qd3Qtc2VjcmV0LWNoYW5nZS1tZS0yMDI2}
       ADMIN_PHONE: ${ADMIN_PHONE:-13800138000}
       UPLOAD_DIR: /data/uploads
       TZ: Asia/Shanghai

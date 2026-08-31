@@ -9,12 +9,15 @@ import com.hmdp.entity.UserInfo;
 import com.hmdp.service.IUserInfoService;
 import com.hmdp.service.IUserService;
 import com.hmdp.service.JwtBlacklistService;
+import com.hmdp.service.RefreshTokenCookieService;
+import com.hmdp.service.RefreshTokenService;
 import com.hmdp.service.UvStatisticsService;
 import com.hmdp.utils.JwtService;
 import com.hmdp.utils.UserHolder;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -27,6 +30,7 @@ import jakarta.validation.constraints.Pattern;
 
 import lombok.RequiredArgsConstructor;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.time.LocalDate;
 
 @RestController
@@ -38,6 +42,8 @@ public class UserController {
     private final IUserInfoService userInfoService;
     private final JwtService jwtService;
     private final JwtBlacklistService jwtBlacklistService;
+    private final RefreshTokenService refreshTokenService;
+    private final RefreshTokenCookieService refreshTokenCookieService;
     private final UvStatisticsService uvStatisticsService;
 
     /**
@@ -61,8 +67,41 @@ public class UserController {
      * @return
      */
     @PostMapping("/login")
-    public Result login(@Valid @RequestBody LoginFormDTO loginForm) {
-        return userService.login(loginForm);
+    public Result login(
+            @Valid @RequestBody LoginFormDTO loginForm,
+            HttpServletResponse response) {
+        Result result = userService.login(loginForm);
+        if (!Boolean.TRUE.equals(result.getSuccess())) {
+            return result;
+        }
+        String accessToken = String.valueOf(result.getData());
+        Claims accessClaims = jwtService.parseToken(accessToken);
+        RefreshTokenService.IssuedRefreshToken refreshToken =
+                refreshTokenService.issue(Long.valueOf(accessClaims.getSubject()));
+        refreshTokenCookieService.write(
+                response, refreshToken.token(), refreshTokenService.maxAgeSeconds());
+        return result;
+    }
+
+    @PostMapping("/refresh")
+    public Result refresh(
+            @CookieValue(value = RefreshTokenCookieService.COOKIE_NAME, required = false)
+            String refreshToken,
+            HttpServletResponse response) {
+        RefreshTokenService.IssuedRefreshToken rotated =
+                refreshTokenService.rotate(refreshToken);
+        User user = userService.getById(rotated.userId());
+        if (user == null) {
+            refreshTokenService.revoke(rotated.token());
+            refreshTokenCookieService.clear(response);
+            throw new com.hmdp.exception.RefreshTokenException(
+                    "REFRESH_TOKEN_USER_MISSING", "登录用户不存在");
+        }
+        UserDTO userDTO = BeanUtil.copyProperties(user, UserDTO.class);
+        String accessToken = jwtService.createToken(userDTO);
+        refreshTokenCookieService.write(
+                response, rotated.token(), refreshTokenService.maxAgeSeconds());
+        return Result.ok(accessToken);
     }
 
     /**
@@ -72,7 +111,11 @@ public class UserController {
      * @return
      */
     @PostMapping("/logout")
-    public Result logout(HttpServletRequest request) {
+    public Result logout(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            @CookieValue(value = RefreshTokenCookieService.COOKIE_NAME, required = false)
+            String refreshToken) {
         String token = jwtService.resolveToken(request.getHeader("Authorization"));
         if (token != null) {
             try {
@@ -82,6 +125,8 @@ public class UserController {
                 // 无效 token 没有可撤销的服务端状态。
             }
         }
+        refreshTokenService.revoke(refreshToken);
+        refreshTokenCookieService.clear(response);
         UserHolder.removeUser();
         return Result.ok();
     }

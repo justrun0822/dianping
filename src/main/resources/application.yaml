@@ -60,9 +60,14 @@ management:
 hmdp:
   jwt:
     issuer: ${JWT_ISSUER:hmdp}
-    expiration-minutes: ${JWT_EXPIRATION_MINUTES:30}
+    expiration-minutes: ${JWT_EXPIRATION_MINUTES:15}
     # 仅供本地学习环境一键启动；部署到外部环境时必须通过 JWT_SECRET 覆盖。
     secret: ${JWT_SECRET:aG1kcC1kZXYtand0LXNlY3JldC1jaGFuZ2UtbWUtMjAyNi0wNy0xMA==}
+    refresh-issuer: ${JWT_REFRESH_ISSUER:hmdp-refresh}
+    refresh-expiration-days: ${JWT_REFRESH_EXPIRATION_DAYS:7}
+    refresh-secret: ${JWT_REFRESH_SECRET:aG1kcC1kZXYtcmVmcmVzaC1qd3Qtc2VjcmV0LWNoYW5nZS1tZS0yMDI2}
+    refresh-cookie-secure: ${JWT_REFRESH_COOKIE_SECURE:false}
+    refresh-cookie-path: ${JWT_REFRESH_COOKIE_PATH:/api/user}
   security:
     bootstrap-admin-phone: ${ADMIN_PHONE:}
   auth:
@@ -85,3 +90,6 @@ hmdp:
       expected-insertions: 100000
       # 目标假阳性率：不存在的数据有约 1% 可能被判断为“可能存在”。
       false-positive-rate: 0.01
+  uv:
+    # Daily HyperLogLog keys are derived statistics and expire after this retention window.
+    retention-days: ${UV_RETENTION_DAYS:400}

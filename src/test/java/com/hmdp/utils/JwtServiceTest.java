@@ -3,12 +3,18 @@ package com.hmdp.utils;
 import com.hmdp.dto.UserDTO;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.io.Decoders;
+import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import java.time.Instant;
+import java.util.Date;
 
 /**
  * JwtService 的纯单元测试。
@@ -76,5 +82,19 @@ class JwtServiceTest {
         assertEquals("abc.def.ghi", jwtService.resolveToken("Bearer abc.def.ghi"));
         assertEquals("abc.def.ghi", jwtService.resolveToken("bearer  abc.def.ghi"));
         assertEquals("abc.def.ghi", jwtService.resolveToken("abc.def.ghi"));
+    }
+
+    @Test
+    void parseTokenRejectsExpiredAccessToken() {
+        String expired = Jwts.builder()
+                .issuer("hmdp-test")
+                .subject("101")
+                .id("expired-test")
+                .issuedAt(Date.from(Instant.now().minusSeconds(120)))
+                .expiration(Date.from(Instant.now().minusSeconds(60)))
+                .signWith(Keys.hmacShaKeyFor(Decoders.BASE64.decode(SECRET)), Jwts.SIG.HS256)
+                .compact();
+
+        assertThrows(ExpiredJwtException.class, () -> jwtService.parseToken(expired));
     }
 }

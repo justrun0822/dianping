@@ -1,12 +1,56 @@
-import axios, { type AxiosRequestConfig } from 'axios'
+import axios, { type AxiosRequestConfig, type InternalAxiosRequestConfig } from 'axios'
 import { showFailToast } from 'vant'
 import { ApiError, type ApiResponse } from '@/types'
-import { getToken, removeToken } from '@/utils/auth'
+import { getToken, removeToken, setToken } from '@/utils/auth'
+
+type RetryableRequestConfig = InternalAxiosRequestConfig & { _authRetried?: boolean }
+
+export const createSingleFlight = <T>(factory: () => Promise<T>) => {
+  let running: Promise<T> | null = null
+  return () => {
+    if (!running) {
+      running = factory().finally(() => {
+        running = null
+      })
+    }
+    return running
+  }
+}
+
+export const hasNewerAccessToken = (
+  requestAuthorization: unknown,
+  currentToken: string | null,
+) => Boolean(
+  currentToken
+  && String(requestAuthorization || '') !== `Bearer ${currentToken}`,
+)
 
 const client = axios.create({
   baseURL: '/api',
   timeout: 10000,
+  withCredentials: true,
 })
+
+const redirectToLogin = () => {
+  if (window.location.pathname === '/login') return
+  const fullPath = `${window.location.pathname}${window.location.search}${window.location.hash}`
+  window.location.href = `/login?redirect=${encodeURIComponent(fullPath)}`
+}
+
+const refreshAccessToken = createSingleFlight(() => axios
+  .post<ApiResponse<string>>('/api/user/refresh', undefined, { withCredentials: true })
+  .then((response) => {
+    if (!response.data.success || !response.data.data) {
+      throw new ApiError(
+        response.data.errorMsg || '登录状态已失效',
+        response.status,
+        response.data.errorCode,
+        response.data.requestId,
+      )
+    }
+    setToken(response.data.data)
+    return response.data.data
+  }))
 
 client.interceptors.request.use((config) => {
   const token = getToken()
@@ -16,13 +60,35 @@ client.interceptors.request.use((config) => {
 
 client.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
+    const config = error.config as RetryableRequestConfig | undefined
+    const errorCode = error.response?.data?.errorCode
+    if (
+      error.response?.status === 401
+      && errorCode === 'ACCESS_TOKEN_EXPIRED'
+      && config
+      && !config._authRetried
+      && !config.url?.includes('/user/refresh')
+    ) {
+      config._authRetried = true
+      try {
+        // A slower 401 may arrive after another request has already refreshed the token.
+        // Reuse that newer token instead of rotating the refresh cookie a second time.
+        const currentToken = getToken()
+        const token = hasNewerAccessToken(config.headers.Authorization, currentToken)
+          ? currentToken!
+          : await refreshAccessToken()
+        config.headers.Authorization = `Bearer ${token}`
+        return client.request(config)
+      } catch (refreshError) {
+        removeToken()
+        redirectToLogin()
+        return Promise.reject(refreshError)
+      }
+    }
     if (error.response?.status === 401) {
       removeToken()
-      if (window.location.pathname !== '/login') {
-        const fullPath = `${window.location.pathname}${window.location.search}${window.location.hash}`
-        window.location.href = `/login?redirect=${encodeURIComponent(fullPath)}`
-      }
+      redirectToLogin()
     }
     return Promise.reject(error)
   },

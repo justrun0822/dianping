@@ -9,6 +9,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import jakarta.validation.ConstraintViolationException;
 import com.hmdp.exception.RateLimitException;
+import com.hmdp.exception.RefreshTokenException;
 
 @Slf4j
 @RestControllerAdvice
@@ -35,6 +36,12 @@ public class WebExceptionAdvice {
                 .header("Retry-After", String.valueOf(e.getRetryAfterSeconds()))
                 .body(Result.error(HttpStatus.TOO_MANY_REQUESTS,
                         "RATE_LIMIT_EXCEEDED", e.getMessage()));
+    }
+
+    @ExceptionHandler(RefreshTokenException.class)
+    public ResponseEntity<Result> handleRefreshToken(RefreshTokenException e) {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(
+                Result.error(HttpStatus.UNAUTHORIZED, e.getErrorCode(), e.getMessage()));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

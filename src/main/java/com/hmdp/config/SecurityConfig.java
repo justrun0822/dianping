@@ -28,18 +28,23 @@ public class SecurityConfig {
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint((request, response, exception) ->
                                 errorWriter.write(response, HttpStatus.UNAUTHORIZED,
-                                        "UNAUTHORIZED", "请先登录"))
+                                        request.getAttribute(JwtAuthenticationFilter.AUTH_ERROR_CODE_ATTRIBUTE)
+                                                instanceof String code ? code : "UNAUTHORIZED",
+                                        request.getAttribute(JwtAuthenticationFilter.AUTH_ERROR_MESSAGE_ATTRIBUTE)
+                                                instanceof String message ? message : "请先登录"))
                         .accessDeniedHandler((request, response, exception) ->
                                 errorWriter.write(response, HttpStatus.FORBIDDEN,
                                         "FORBIDDEN", "没有访问权限")))
                 .authorizeHttpRequests(authorize -> authorize
-                        .requestMatchers(HttpMethod.POST, "/user/code", "/user/login").permitAll()
+                        .requestMatchers(HttpMethod.POST,
+                                "/user/code", "/user/login", "/user/refresh").permitAll()
                         .requestMatchers(HttpMethod.GET,
                                 "/shop/**",
                                 "/shop-type/**",
-                                "/voucher/list/**",
-                                "/blog/hot",
-                                "/blog/{id}",
+                                 "/voucher/list/**",
+                                 "/blog/hot",
+                                 "/blog/hot/rank",
+                                 "/blog/{id}",
                                 "/blog/likes/**",
                                 "/blog/of/user",
                                 "/user/{id}",
