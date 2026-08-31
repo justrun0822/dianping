@@ -7,9 +7,8 @@ import com.hmdp.dto.UserDTO;
 import com.hmdp.dto.BlogRequest;
 import cn.hutool.core.bean.BeanUtil;
 import com.hmdp.entity.Blog;
-import com.hmdp.entity.User;
+import com.hmdp.service.BlogHotRankService;
 import com.hmdp.service.IBlogService;
-import com.hmdp.service.IUserService;
 import com.hmdp.utils.SystemConstants;
 import com.hmdp.utils.UserHolder;
 import org.springframework.web.bind.annotation.*;
@@ -17,7 +16,9 @@ import org.springframework.web.bind.annotation.*;
 import lombok.RequiredArgsConstructor;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Pattern;
 import org.springframework.validation.annotation.Validated;
+import java.time.LocalDate;
 import java.util.List;
 
 
@@ -27,7 +28,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class BlogController {
     private final IBlogService blogService;
-    private final IUserService userService;
+    private final BlogHotRankService blogHotRankService;
 
     @PostMapping
     public Result saveBlog(@Valid @RequestBody BlogRequest request) {
@@ -61,6 +62,15 @@ public class BlogController {
     @GetMapping("/hot")
     public Result queryHotBlog(@RequestParam(value = "current", defaultValue = "1") @Min(1) Integer current) {
        return blogService.queryHotBlog(current);
+    }
+
+    @GetMapping("/hot/rank")
+    public Result queryHotRank(
+            @RequestParam(value = "type", defaultValue = "day")
+            @Pattern(regexp = "day|week|month", message = "type 仅支持 day、week 或 month") String type,
+            @RequestParam(value = "current", defaultValue = "1") @Min(1) Integer current) {
+        return blogService.queryBlogHotRank(
+                blogHotRankService.rankKey(type, LocalDate.now()), current);
     }
 
     /**

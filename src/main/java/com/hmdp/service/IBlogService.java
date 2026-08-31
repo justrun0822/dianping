@@ -18,6 +18,10 @@ public interface IBlogService extends IService<Blog> {
 
     Result queryHotBlog(Integer current);
 
+    Result queryBlogHotRank(Integer current);
+
+    Result queryBlogHotRank(String rankKey, Integer current);
+
     Result updateLike(Long id);
 
     Result queryBlogLikes(Long id);

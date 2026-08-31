@@ -1,8 +1,11 @@
 import { request } from './request'
-import type { Blog, ScrollResult, UserInfo } from '@/types'
+import type { Blog, BlogHotRankType, ScrollResult, UserInfo } from '@/types'
 
 export const getHotBlogs = (current = 1) =>
   request<Blog[]>({ url: '/blog/hot', params: { current } })
+
+export const getBlogHotRank = (type: BlogHotRankType = 'day', current = 1) =>
+  request<Blog[]>({ url: '/blog/hot/rank', params: { type, current } })
 
 export const getBlogDetail = (id: number) => request<Blog>({ url: `/blog/${id}` })
 
@@ -20,3 +23,13 @@ export const getFollowBlogs = (lastId: number, offset = 0) =>
     url: '/blog/of/follow',
     params: { lastId, offset },
   })
+
+export interface BlogPublishPayload {
+  title: string
+  content: string
+  images: string
+  shopId?: number
+}
+
+export const publishBlog = (payload: BlogPublishPayload) =>
+  request<number>({ url: '/blog', method: 'POST', data: payload })

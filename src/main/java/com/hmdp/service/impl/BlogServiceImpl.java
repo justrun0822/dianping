@@ -15,7 +15,6 @@ import com.hmdp.service.IBlogService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.service.IFollowService;
 import com.hmdp.service.IUserService;
-import com.hmdp.utils.RedisConstants;
 import com.hmdp.utils.SystemConstants;
 import com.hmdp.utils.UserHolder;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -25,7 +24,6 @@ import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.stereotype.Service;
 
 import lombok.RequiredArgsConstructor;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -52,21 +50,66 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
     private final IUserService userService;
     private final IFollowService followService;
     private final StringRedisTemplate stringRedisTemplate;
+    private final com.hmdp.service.BlogHotRankService blogHotRankService;
 
     @Qualifier("feedFanoutExecutor")
     private final Executor feedFanoutExecutor;
     @Override
     public Result queryHotBlog(Integer current) {
-        // 根据用户查询
+        // 根据数据库点赞数查询，保留现有热榜接口行为
         Page<Blog> page = query()
                 .orderByDesc("liked")
                 .page(new Page<>(current, SystemConstants.MAX_PAGE_SIZE));
-        // 获取当前页数据
         List<Blog> records = page.getRecords();
-        // 查询用户
         fillBlogUsers(records);
-        records.forEach(this::isBlogLiked);
+        records.forEach(blog -> {
+            isBlogLiked(blog);
+            blog.setHotScore(currentHotScore(blog));
+        });
         return Result.ok(records);
+    }
+
+    @Override
+    public Result queryBlogHotRank(Integer current) {
+        return queryBlogHotRank(
+                blogHotRankService.rankKey(
+                        com.hmdp.service.BlogHotRankService.ResultType.DAY,
+                        java.time.LocalDate.now()),
+                current);
+    }
+
+    @Override
+    public Result queryBlogHotRank(String rankKey, Integer current) {
+        int from = (current - 1) * SystemConstants.MAX_PAGE_SIZE;
+        int end = current * SystemConstants.MAX_PAGE_SIZE - 1;
+        Set<ZSetOperations.TypedTuple<String>> tuples = stringRedisTemplate.opsForZSet()
+                .reverseRangeWithScores(rankKey, from, end);
+        if (tuples == null || tuples.isEmpty()) {
+            return Result.ok(Collections.emptyList());
+        }
+
+        Map<Long, Double> scoreMap = tuples.stream()
+                .filter(tuple -> tuple.getValue() != null && !tuple.getValue().isBlank())
+                .collect(Collectors.toMap(
+                        tuple -> Long.valueOf(tuple.getValue()),
+                        tuple -> tuple.getScore() == null ? 0D : tuple.getScore()));
+
+        List<Long> ids = new ArrayList<>(scoreMap.keySet());
+        if (ids.isEmpty()) {
+            return Result.ok(Collections.emptyList());
+        }
+
+        String idStr = StrUtil.join(",", ids);
+        List<Blog> blogs = query()
+                .in("id", ids)
+                .last("order by field(id," + idStr + ")")
+                .list();
+        fillBlogUsers(blogs);
+        blogs.forEach(blog -> {
+            isBlogLiked(blog);
+            blog.setHotScore(scoreMap.getOrDefault(blog.getId(), 0D));
+        });
+        return Result.ok(blogs);
     }
 
     @Override
@@ -87,6 +130,8 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
                             .add(key, userId.toString(), System.currentTimeMillis());
                     if (!BooleanUtil.isTrue(added)) {
                         update().setSql("liked=liked-1").eq("id", id).gt("liked", 0).update();
+                    } else {
+                        refreshBlogHotScore(id);
                     }
                 } catch (RuntimeException e) {
                     update().setSql("liked=liked-1").eq("id", id).gt("liked", 0).update();
@@ -107,6 +152,8 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
                     Long removed = stringRedisTemplate.opsForZSet().remove(key, userId.toString());
                     if (removed == null || removed == 0L) {
                         update().setSql("liked=liked+1").eq("id", id).update();
+                    } else {
+                        refreshBlogHotScore(id);
                     }
                 } catch (RuntimeException e) {
                     update().setSql("liked=liked+1").eq("id", id).update();
@@ -152,6 +199,7 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
            return Result.fail("新增笔记失败");
         }
         long publishedAt = System.currentTimeMillis();
+        refreshBlogHotScore(blog.getId());
         feedFanoutExecutor.execute(() -> fanOutBlog(blog.getId(), user.getId(), publishedAt));
         // 返回id
         return Result.ok(blog.getId());
@@ -289,6 +337,25 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
                 return;
             }
         }
+    }
+
+    private double currentHotScore(Blog blog) {
+        if (blog == null) {
+            return 0D;
+        }
+        double redisScore = blogHotRankService.currentDayScore(blog.getId());
+        if (redisScore > 0D) {
+            return redisScore;
+        }
+        return blog.getHotScore() == null ? 0D : blog.getHotScore();
+    }
+
+    private void refreshBlogHotScore(Long blogId) {
+        Blog blog = getById(blogId);
+        if (blog == null) {
+            return;
+        }
+        blogHotRankService.refreshBlogScore(blogId);
     }
 
 }

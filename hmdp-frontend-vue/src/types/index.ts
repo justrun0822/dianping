@@ -86,8 +86,11 @@ export interface Blog {
   content: string
   liked: number
   comments?: number
+  hotScore?: number
   createTime?: string
 }
+
+export type BlogHotRankType = 'day' | 'week' | 'month'
 
 export interface ScrollResult<T> {
   list: T[]

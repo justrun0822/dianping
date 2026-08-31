@@ -3,9 +3,11 @@ import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import BottomTabbar from '@/components/BottomTabbar.vue'
 import ShopCard from '@/components/ShopCard.vue'
+import BlogCard from '@/components/BlogCard.vue'
 import { getShopTypes, getShopsByType } from '@/api/shop'
-import { mockShops, mockShopTypes } from '@/mock/data'
-import type { Shop, ShopType } from '@/types'
+import { getHotBlogs } from '@/api/blog'
+import { mockBlogs, mockShops, mockShopTypes } from '@/mock/data'
+import type { Blog, Shop, ShopType } from '@/types'
 import { useAppStore } from '@/stores/app'
 import { mockEnabled } from '@/config/runtime'
 
@@ -13,6 +15,7 @@ const router = useRouter()
 const appStore = useAppStore()
 const types = ref<ShopType[]>(mockEnabled ? mockShopTypes : [])
 const shops = ref<Shop[]>(mockEnabled ? mockShops : [])
+const blogs = ref<Blog[]>(mockEnabled ? mockBlogs : [])
 const keyword = ref('')
 const banners = [
   {
@@ -34,9 +37,11 @@ onMounted(async () => {
   try {
     types.value = (await getShopTypes()).slice(0, 8)
     shops.value = await getShopsByType(types.value[0]?.id || 1, 1)
+    blogs.value = await getHotBlogs(1)
   } catch {
     types.value = mockEnabled ? mockShopTypes : []
     shops.value = mockEnabled ? mockShops : []
+    blogs.value = mockEnabled ? mockBlogs : []
   }
 })
 
@@ -102,10 +107,28 @@ const openType = (type: ShopType) =>
       </div>
     </section>
 
-    <section class="recommend-section">
+    <section class="recommend-section page-section">
       <div class="section-heading">
         <div>
           <small>RECOMMENDED</small>
+          <h2>热门探店</h2>
+        </div>
+        <span @click="router.push('/blogs')">查看更多 <van-icon name="arrow" /></span>
+      </div>
+      <div class="blog-list home-blog-list">
+        <BlogCard
+          v-for="blog in blogs.slice(0, 3)"
+          :key="blog.id"
+          :blog="blog"
+          @click="router.push(`/blog/${blog.id}`)"
+        />
+      </div>
+    </section>
+
+    <section class="recommend-section page-section">
+      <div class="section-heading">
+        <div>
+          <small>SHOPPING</small>
           <h2>为你推荐</h2>
         </div>
         <span @click="router.push('/shops')">查看全部 <van-icon name="arrow" /></span>
@@ -119,6 +142,7 @@ const openType = (type: ShopType) =>
         />
       </div>
     </section>
+
     <BottomTabbar />
   </div>
 </template>
@@ -285,7 +309,8 @@ const openType = (type: ShopType) =>
   }
 
   .recommend-section {
-    padding: 22px 12px;
+    margin-top: 12px;
+    padding-top: 0;
 
     .section-heading {
       small {
@@ -301,6 +326,7 @@ const openType = (type: ShopType) =>
     }
   }
 
+  .home-blog-list,
   .shop-list {
     display: grid;
     gap: 12px;

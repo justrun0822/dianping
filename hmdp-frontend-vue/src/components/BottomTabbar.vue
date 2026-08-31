@@ -9,7 +9,7 @@ const tabs = [
   { path: '/', name: '首页', icon: 'wap-home-o' },
   { path: '/nearby', name: '附近', icon: 'location-o' },
   { path: '/blogs', name: '探店', icon: 'notes-o' },
-  { path: '/sign', name: '签到', icon: 'calendar-o' },
+  { path: '/follow', name: '关注', icon: 'friends-o' },
   { path: '/profile', name: '我的', icon: 'user-o' },
 ]
 
@@ -20,7 +20,11 @@ const active = computed(() => {
   return Math.max(index, 0)
 })
 
-const changeTab = (index: number) => router.push(tabs[index].path)
+const changeTab = (index: number) => {
+  const tab = tabs[index]
+  if (!tab) return
+  router.push(tab.path)
+}
 </script>
 
 <template>
@@ -40,7 +44,7 @@ const changeTab = (index: number) => router.push(tabs[index].path)
 </template>
 
 <style scoped>
-:deep(.van-tabbar) {
+.van-tabbar {
   left: 50%;
   width: min(100%, 414px);
   transform: translateX(-50%);

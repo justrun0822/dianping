@@ -60,69 +60,101 @@ const follow = async () => {
   <div class="page-no-tabbar blog-detail-page">
     <van-nav-bar title="探店笔记" left-arrow fixed placeholder @click-left="router.back()" />
     <template v-if="blog">
-    <section class="author-bar">
-      <van-image round width="44" height="44" fit="cover" :src="blog.icon" />
-      <div>
-        <strong>{{ blog.name || '探店达人' }}</strong>
-        <span>{{ formatDate(blog.createTime) }}发布</span>
-      </div>
-      <van-button
-        round
-        size="small"
-        :type="following ? 'default' : 'primary'"
-        @click="follow"
-      >
-        {{ following ? '已关注' : '+ 关注' }}
-      </van-button>
-    </section>
-
-    <section class="article">
-      <h1>{{ blog.title }}</h1>
-      <p>{{ blog.content }}</p>
-      <div class="article-images">
-        <van-image
-          v-for="image in images"
-          :key="image"
-          width="100%"
-          fit="cover"
-          radius="14"
-          :src="image"
-        />
-      </div>
-      <div class="topic-row">
-        <span>#杭州探店</span>
-        <span>#周末去哪儿</span>
-        <span>#本地生活</span>
-      </div>
-    </section>
-
-    <section class="like-section">
-      <div class="section-heading">
-        <h2>{{ blog.liked }} 人觉得很赞</h2>
-      </div>
-      <div class="avatar-stack">
-        <van-image
-          v-for="user in likedUsers.slice(0, 6)"
-          :key="user.id"
+      <section class="author-bar">
+        <van-image round width="44" height="44" fit="cover" :src="blog.icon" />
+        <div>
+          <strong>{{ blog.name || '探店达人' }}</strong>
+          <span>{{ formatDate(blog.createTime) }}发布</span>
+        </div>
+        <van-button
           round
-          width="34"
-          height="34"
-          fit="cover"
-          :src="user.icon"
-        />
-        <span v-if="!likedUsers.length">成为第一个点赞的人</span>
-      </div>
-    </section>
+          size="small"
+          :type="following ? 'default' : 'primary'"
+          @click="follow"
+        >
+          {{ following ? '已关注' : '+ 关注' }}
+        </van-button>
+      </section>
 
-    <footer class="detail-actions">
-      <div class="fake-input">说点什么吧...</div>
-      <button :class="{ active: blog.isLike }" @click="like">
-        <van-icon :name="blog.isLike ? 'good-job' : 'good-job-o'" />
-        {{ blog.liked }}
-      </button>
-      <button><van-icon name="chat-o" /> {{ blog.comments || 0 }}</button>
-      <button><van-icon name="share-o" /></button>
-    </footer>
+      <section class="article">
+        <h1>{{ blog.title }}</h1>
+        <p>{{ blog.content }}</p>
+        <div class="article-images">
+          <van-image
+            v-for="image in images"
+            :key="image"
+            width="100%"
+            fit="cover"
+            radius="14"
+            :src="image"
+          />
+        </div>
+        <div class="topic-row">
+          <span>#杭州探店</span>
+          <span>#周末去哪儿</span>
+          <span>#本地生活</span>
+        </div>
+      </section>
+
+      <section class="like-section">
+        <div class="section-heading">
+          <h2>{{ blog.liked }} 人觉得很赞</h2>
+        </div>
+        <div class="avatar-stack">
+          <van-image
+            v-for="user in likedUsers.slice(0, 6)"
+            :key="user.id"
+            round
+            width="34"
+            height="34"
+            fit="cover"
+            :src="user.icon"
+          />
+          <span v-if="!likedUsers.length">成为第一个点赞的人</span>
+        </div>
+      </section>
+
+      <section class="comment-section">
+        <div class="section-heading">
+          <h2>热门评论</h2>
+          <span>{{ blog.comments || 0 }} 条评论</span>
+        </div>
+        <div class="comment-card" v-for="comment in [
+          { name: '小橙子', content: '这家店我也去过，环境真的很舒服。' },
+          { name: '周末来吃饭', content: '收藏了，下次带朋友去。' },
+        ]" :key="comment.name">
+          <van-image round width="34" height="34" fit="cover" :src="blog.icon" />
+          <div>
+            <strong>{{ comment.name }}</strong>
+            <p>{{ comment.content }}</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="related-shop" v-if="blog.shopId">
+        <div class="section-heading">
+          <h2>关联店铺</h2>
+          <span @click="router.push(`/shop/${blog.shopId}`)">去看看 <van-icon name="arrow" /></span>
+        </div>
+        <div class="shop-link" @click="router.push(`/shop/${blog.shopId}`)">
+          <van-icon name="shop-o" />
+          <div>
+            <strong>查看这篇笔记关联的店铺</strong>
+            <p>了解更多店铺详情、优惠券和评分</p>
+          </div>
+          <van-icon name="arrow" />
+        </div>
+      </section>
+
+      <footer class="detail-actions">
+        <div class="fake-input">说点什么吧...</div>
+        <button :class="{ active: blog.isLike }" @click="like">
+          <van-icon :name="blog.isLike ? 'good-job' : 'good-job-o'" />
+          {{ blog.liked }}
+        </button>
+        <button><van-icon name="chat-o" /> {{ blog.comments || 0 }}</button>
+        <button><van-icon name="share-o" /></button>
+      </footer>
     </template>
   </div>
 </template>
@@ -157,7 +189,9 @@ const follow = async () => {
   }
 
   .article,
-  .like-section {
+  .like-section,
+  .comment-section,
+  .related-shop {
     padding: 18px 16px;
     background: #fff;
     border-top: 1px solid #f5f5f5;
@@ -210,6 +244,46 @@ const follow = async () => {
     span {
       color: #999;
       font-size: 13px;
+    }
+  }
+
+  .comment-card {
+    display: flex;
+    gap: 10px;
+    padding: 12px 0;
+    border-top: 1px solid #f5f5f5;
+
+    strong {
+      display: block;
+      margin-bottom: 4px;
+      font-size: 13px;
+    }
+
+    p {
+      margin: 0;
+      color: #666;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+  }
+
+  .shop-link {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px;
+    background: linear-gradient(135deg, #fff3ed, #fff);
+    border-radius: 16px;
+
+    strong {
+      display: block;
+      font-size: 14px;
+    }
+
+    p {
+      margin: 4px 0 0;
+      color: #888;
+      font-size: 12px;
     }
   }
 

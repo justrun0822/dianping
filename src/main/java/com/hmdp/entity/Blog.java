@@ -70,6 +70,12 @@ public class Blog implements Serializable {
     private Integer liked;
 
     /**
+     * 热度分，用于排行榜展示。
+     */
+    @TableField(exist = false)
+    private Double hotScore;
+
+    /**
      * 评论数量
      */
     private Integer comments;

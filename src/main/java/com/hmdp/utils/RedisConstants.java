@@ -21,6 +21,12 @@ public final class RedisConstants {
     /** 已注销 JWT 的 jti 黑名单 Key：login:jwt:blacklist:{jti}。 */
     public static final String JWT_BLACKLIST_KEY = "login:jwt:blacklist:";
 
+    /** 可轮换 Refresh JWT 的服务端会话 Key：login:refresh:{jti}。 */
+    public static final String REFRESH_TOKEN_KEY = "login:refresh:";
+
+    /** 开发账号自动提权的互斥锁。 */
+    public static final String SECURITY_BOOTSTRAP_ADMIN_LOCK = "security:bootstrap-admin-lock";
+
     // -------------------- 店铺缓存 --------------------
 
     /**
@@ -52,8 +58,14 @@ public final class RedisConstants {
 
     // -------------------- 其他 Redis 业务 --------------------
 
+    /** 递增 ID 计数器前缀：icr:{prefix}:{date}。 */
+    public static final String INCREMENT_KEY_PREFIX = "icr:";
+
     /** 秒杀库存 Key：seckill:stock:{voucherId}。 */
     public static final String SECKILL_STOCK_KEY = "seckill:stock:";
+
+    /** 秒杀一人一单资格 Key：seckill:order-map:{voucherId}。 */
+    public static final String SECKILL_ORDER_MAP_KEY = "seckill:order-map:";
 
     public static final String SECKILL_RESERVATION_KEY = "seckill:reservation:";
 
@@ -62,11 +74,54 @@ public final class RedisConstants {
     /** 博客点赞 ZSet Key：blog:liked:{blogId}。 */
     public static final String BLOG_LIKED_KEY = "blog:liked:";
 
+    /** 博客热度榜 ZSet Key。 */
+    public static final String BLOG_HOT_RANK_KEY = "blog:hot:rank";
+
+    /** 博客热榜重建锁。 */
+    public static final String BLOG_HOT_RANK_REBUILD_LOCK = "lock:blog:hot:rank:rebuild";
+
+    /** 博客热榜基础分。 */
+    public static final double BLOG_HOT_BASE_SCORE = 100D;
+
+    /** 博客点赞对热度的权重。 */
+    public static final double BLOG_HOT_LIKE_WEIGHT = 10D;
+
+    /** 博客评论对热度的权重。 */
+    public static final double BLOG_HOT_COMMENT_WEIGHT = 6D;
+
+    /** 博客新鲜度加分窗口，单位为天。 */
+    public static final long BLOG_HOT_RECENCY_WINDOW_DAYS = 30L;
+
+    /** 博客新鲜度加分权重。 */
+    public static final double BLOG_HOT_RECENCY_WEIGHT = 1D;
+
     /** 用户关注动态收件箱 ZSet Key：feed:{userId}。 */
     public static final String FEED_KEY = "feed:";
 
+    /** 用户关注集合 Key：follows:{userId}。 */
+    public static final String FOLLOWS_KEY = "follows:";
+
+    /** UV 统计 HyperLogLog Key：uv:{yyyyMMdd}。 */
+    public static final String UV_KEY_PREFIX = "uv:";
+
+    /** 店铺布隆过滤器 BitMap Key。 */
+    public static final String SHOP_BLOOM_KEY = "bloom:shop";
+
+    /** 店铺布隆过滤器初始化完成标记。 */
+    public static final String SHOP_BLOOM_READY_KEY = "bloom:shop:ready";
+
+    /** 店铺布隆过滤器安全重建锁。 */
+    public static final String SHOP_BLOOM_REBUILD_LOCK = "lock:bloom:shop:rebuild";
+
+    /** Points concurrent inserts at the temporary Bitmap currently being built. */
+    public static final String SHOP_BLOOM_BUILDING_KEY = "bloom:shop:building:key";
+
     /** 按店铺类型保存 GEO 数据：shop:geo:{typeId}。 */
     public static final String SHOP_GEO_KEY = "shop:geo:";
+
+    public static final String SHOP_GEO_TYPES_KEY = "shop:geo:types";
+
+    public static final String FOLLOW_INDEX_USERS_KEY = "follows:index:users";
 
     /** 用户签到 Bitmap Key：sign:{userId}:{yyyyMM}。 */
     public static final String USER_SIGN_KEY = "sign:";

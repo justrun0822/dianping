@@ -24,6 +24,8 @@ const menus = [
   { name: '我的关注', icon: 'friends-o', color: '#8b5cf6', path: '/follow' },
   { name: '我的优惠券', icon: 'coupon-o', color: '#f59e0b', path: '/vouchers/1' },
   { name: '我的签到', icon: 'calendar-o', color: '#10b981', path: '/sign' },
+  { name: '发布笔记', icon: 'edit', color: '#06b6d4', path: '/blog/publish' },
+  { name: '附近好店', icon: 'location-o', color: '#ef4444', path: '/nearby' },
 ]
 </script>
 
@@ -201,7 +203,8 @@ const menus = [
 
   .menu-card {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
     margin: 12px;
     padding: 17px 8px;
     background: #fff;
