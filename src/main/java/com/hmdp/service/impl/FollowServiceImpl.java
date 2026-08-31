@@ -5,16 +5,20 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.hmdp.dto.Result;
 import com.hmdp.dto.UserDTO;
 import com.hmdp.entity.Follow;
-import com.hmdp.entity.User;
 import com.hmdp.mapper.FollowMapper;
 import com.hmdp.service.IFollowService;
+import com.hmdp.service.FollowRedisIndexService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.hmdp.utils.RedisConstants;
 import com.hmdp.utils.UserHolder;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import lombok.RequiredArgsConstructor;
-import java.time.LocalDateTime;
+import lombok.extern.slf4j.Slf4j;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -30,14 +34,16 @@ import java.util.stream.Collectors;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> implements IFollowService {
     private final StringRedisTemplate stringRedisTemplate;
     private final UserServiceImpl userService;
+    private final FollowRedisIndexService followRedisIndexService;
     @Override
+    @Transactional
     public Result follow(Long followUserId, Boolean isFollow) {
         //获取登录用户
         Long userId = UserHolder.getUser().getId();
-        String key = "follows:" + userId;
         //1.判断关注还是取关
         if(isFollow) {
             //2.关注
@@ -46,8 +52,7 @@ public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> impleme
             follow.setUserId(userId);
             boolean isSuccess = save(follow);
             if(isSuccess){
-                //把关注用户的id，放入redis的set集合 sadd userId followUserId
-                stringRedisTemplate.opsForSet().add(key,followUserId.toString());
+                afterCommit(() -> followRedisIndexService.add(userId, followUserId));
             }
         }else {
             //3.取关
@@ -56,7 +61,7 @@ public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> impleme
                     .eq("follow_user_id", followUserId));
             //移除
             if(isSuccess){
-                stringRedisTemplate.opsForSet().remove(key,followUserId.toString());
+                afterCommit(() -> followRedisIndexService.remove(userId, followUserId));
             }
         }
         return Result.ok();
@@ -75,9 +80,9 @@ public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> impleme
     public Result followCommons(Long id) {
         //获取当前用户
         Long userId = UserHolder.getUser().getId();
-        String key = "follows:" + userId;
+        String key = RedisConstants.FOLLOWS_KEY + userId;
         //求交集
-        String key2 = "follows:" + id;
+        String key2 = RedisConstants.FOLLOWS_KEY + id;
         Set<String> intersect = stringRedisTemplate.opsForSet().intersect(key, key2);
         if(intersect==null||intersect.isEmpty()){
             return Result.ok(Collections.emptyList());
@@ -93,5 +98,18 @@ public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> impleme
 
         return Result.ok(userDTOS);
 
+    }
+
+    private void afterCommit(Runnable updateProjection) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                try {
+                    updateProjection.run();
+                } catch (RuntimeException e) {
+                    log.error("Failed to update follow Redis projection; startup rebuild can repair it", e);
+                }
+            }
+        });
     }
 }

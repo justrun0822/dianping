@@ -368,8 +368,9 @@ public class CacheClient {
             }
         }
 
-        for (int attempt = 0; attempt < 4; attempt++) {
-            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50));
+        for (int attempt = 0; attempt < 6; attempt++) {
+            long waitMillis = Math.min(200L, 25L << attempt);
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(waitMillis));
             String rebuilt = stringRedisTemplate.opsForValue().get(key);
             if (StrUtil.isNotBlank(rebuilt)) {
                 RedisData data = JSONUtil.toBean(rebuilt, RedisData.class);
@@ -381,7 +382,28 @@ public class CacheClient {
                 return null;
             }
         }
+        // Give a timed-out waiter one final chance to become the single loader.
+        String retryOwner = tryLock(lockKey);
+        if (retryOwner != null) {
+            try {
+                String rebuilt = stringRedisTemplate.opsForValue().get(key);
+                if (StrUtil.isNotBlank(rebuilt)) {
+                    RedisData data = JSONUtil.toBean(rebuilt, RedisData.class);
+                    R value = JSONUtil.toBean((JSONObject) data.getData(), type);
+                    localCache.put(key, value);
+                    return value;
+                }
+                metrics.cacheDatabaseLoad();
+                R value = dbFallback.apply(id);
+                setWithLogicalExpire(key, value, time, unit);
+                return value;
+            } finally {
+                unLock(lockKey, retryOwner);
+            }
+        }
+        metrics.cacheColdWaitTimeout();
         metrics.cacheDatabaseLoad();
+        // Availability fallback: a failed/stuck lock must not make the endpoint unavailable.
         return dbFallback.apply(id);
     }
 

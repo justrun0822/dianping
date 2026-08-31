@@ -1,10 +1,22 @@
 package com.hmdp.utils;
 
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
-import lombok.RequiredArgsConstructor;
 import java.nio.charset.StandardCharsets;
+import java.util.Collection;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
+import static com.hmdp.utils.RedisConstants.SHOP_BLOOM_KEY;
+import static com.hmdp.utils.RedisConstants.SHOP_BLOOM_READY_KEY;
+import static com.hmdp.utils.RedisConstants.SHOP_BLOOM_REBUILD_LOCK;
+import static com.hmdp.utils.RedisConstants.SHOP_BLOOM_BUILDING_KEY;
 
 /**
  * 基于 Redis Bitmap 实现的店铺 ID 布隆过滤器。
@@ -20,31 +32,53 @@ import java.nio.charset.StandardCharsets;
  * 当前实现使用双重哈希生成多个位置，并将位图保存在 Redis 中，便于多个应用实例共享。
  */
 @Component
-@RequiredArgsConstructor
 public class RedisBloomFilter {
 
     /**
      * 保存店铺 ID 哈希位的 Redis Bitmap Key。
      */
-    private static final String SHOP_FILTER_KEY = "bloom:shop";
+    private static final String SHOP_FILTER_KEY = SHOP_BLOOM_KEY;
 
     /**
      * 初始化完成标记。
      *
      * <p>过滤器尚未初始化时不能直接判定 ID 不存在，否则会误伤真实数据。
      */
-    private static final String SHOP_FILTER_READY_KEY = "bloom:shop:ready";
+    private static final String SHOP_FILTER_READY_KEY = SHOP_BLOOM_READY_KEY;
 
     /**
      * 预计最多写入的店铺数量。
      */
-    private static final long EXPECTED_INSERTIONS = 100000L;
+    private static final DefaultRedisScript<Long> SWAP_SCRIPT;
+    private static final DefaultRedisScript<Long> UNLOCK_SCRIPT;
 
-    /**
-     * 目标假阳性概率。1% 表示不存在的 ID 约有 1% 可能被判断为“可能存在”。
-     */
-    private static final double FALSE_POSITIVE_RATE = 0.01;
+    static {
+        SWAP_SCRIPT = new DefaultRedisScript<>();
+        SWAP_SCRIPT.setLocation(new ClassPathResource("swapBloomFilter.lua"));
+        SWAP_SCRIPT.setResultType(Long.class);
+        UNLOCK_SCRIPT = new DefaultRedisScript<>();
+        UNLOCK_SCRIPT.setLocation(new ClassPathResource("unlockByOwner.lua"));
+        UNLOCK_SCRIPT.setResultType(Long.class);
+    }
+
     private final StringRedisTemplate stringRedisTemplate;
+    private final long expectedInsertions;
+    private final double falsePositiveRate;
+
+    public RedisBloomFilter(
+            StringRedisTemplate stringRedisTemplate,
+            @Value("${hmdp.bloom.shop.expected-insertions:100000}") long expectedInsertions,
+            @Value("${hmdp.bloom.shop.false-positive-rate:0.01}") double falsePositiveRate) {
+        if (expectedInsertions <= 0) {
+            throw new IllegalArgumentException("Bloom expected insertions must be greater than zero");
+        }
+        if (falsePositiveRate <= 0 || falsePositiveRate >= 1) {
+            throw new IllegalArgumentException("Bloom false-positive rate must be between zero and one");
+        }
+        this.stringRedisTemplate = stringRedisTemplate;
+        this.expectedInsertions = expectedInsertions;
+        this.falsePositiveRate = falsePositiveRate;
+    }
 
     /**
      * 将一个店铺 ID 加入过滤器。
@@ -52,11 +86,20 @@ public class RedisBloomFilter {
      * <p>新增店铺后必须调用该方法，否则过滤器可能把新店铺误判为不存在。
      */
     public void addShop(Long shopId) {
+        String buildingKey = stringRedisTemplate.opsForValue().get(SHOP_BLOOM_BUILDING_KEY);
+        if (buildingKey != null && !buildingKey.isBlank()) {
+            add(buildingKey, shopId.toString(), expectedInsertions, falsePositiveRate);
+        }
         add(
                 SHOP_FILTER_KEY,
                 shopId.toString(),
-                EXPECTED_INSERTIONS,
-                FALSE_POSITIVE_RATE);
+                expectedInsertions,
+                falsePositiveRate);
+        String buildingAfter = stringRedisTemplate.opsForValue().get(SHOP_BLOOM_BUILDING_KEY);
+        if (buildingAfter != null && !buildingAfter.isBlank()
+                && !buildingAfter.equals(buildingKey)) {
+            add(buildingAfter, shopId.toString(), expectedInsertions, falsePositiveRate);
+        }
     }
 
     /**
@@ -72,8 +115,8 @@ public class RedisBloomFilter {
         return mightContain(
                 SHOP_FILTER_KEY,
                 shopId.toString(),
-                EXPECTED_INSERTIONS,
-                FALSE_POSITIVE_RATE);
+                expectedInsertions,
+                falsePositiveRate);
     }
 
     /**
@@ -81,6 +124,36 @@ public class RedisBloomFilter {
      */
     public void markShopFilterReady() {
         stringRedisTemplate.opsForValue().set(SHOP_FILTER_READY_KEY, "1");
+    }
+
+    /** Rebuilds a complete temporary bitmap and atomically swaps it into service. */
+    public boolean rebuildShopFilter(Collection<Long> shopIds) {
+        String owner = UUID.randomUUID().toString();
+        Boolean locked = stringRedisTemplate.opsForValue().setIfAbsent(
+                SHOP_BLOOM_REBUILD_LOCK, owner, 5, TimeUnit.MINUTES);
+        if (!Boolean.TRUE.equals(locked)) {
+            return false;
+        }
+        String temporaryKey = SHOP_FILTER_KEY + ":building:" + owner;
+        try {
+            // Readers fail open while the new bitmap is incomplete.
+            stringRedisTemplate.opsForValue().set(
+                    SHOP_BLOOM_BUILDING_KEY, temporaryKey, 5, TimeUnit.MINUTES);
+            stringRedisTemplate.delete(SHOP_FILTER_READY_KEY);
+            addAll(temporaryKey, shopIds);
+            stringRedisTemplate.execute(
+                    SWAP_SCRIPT,
+                    List.of(temporaryKey, SHOP_FILTER_KEY, SHOP_FILTER_READY_KEY,
+                            SHOP_BLOOM_BUILDING_KEY));
+            return true;
+        } catch (RuntimeException e) {
+            stringRedisTemplate.delete(temporaryKey);
+            stringRedisTemplate.delete(SHOP_BLOOM_BUILDING_KEY);
+            throw e;
+        } finally {
+            stringRedisTemplate.execute(
+                    UNLOCK_SCRIPT, List.of(SHOP_BLOOM_REBUILD_LOCK), owner);
+        }
     }
 
     /**
@@ -96,6 +169,23 @@ public class RedisBloomFilter {
         for (long offset : offsets(value, parameters)) {
             stringRedisTemplate.opsForValue().setBit(key, offset, true);
         }
+    }
+
+    /** Writes a rebuild batch through one Redis pipeline instead of one network trip per bit. */
+    private void addAll(String key, Collection<Long> shopIds) {
+        BloomParameters parameters = BloomParameters.of(expectedInsertions, falsePositiveRate);
+        byte[] serializedKey = stringRedisTemplate.getStringSerializer().serialize(key);
+        stringRedisTemplate.executePipelined((RedisCallback<Object>) connection -> {
+            for (Long shopId : shopIds) {
+                if (shopId == null) {
+                    continue;
+                }
+                for (long offset : offsets(shopId.toString(), parameters)) {
+                    connection.stringCommands().setBit(serializedKey, offset, true);
+                }
+            }
+            return null;
+        });
     }
 
     /**

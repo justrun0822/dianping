@@ -12,9 +12,11 @@ public class BusinessMetrics {
     private final Counter cacheRedisHit;
     private final Counter cacheDatabaseLoad;
     private final Counter cacheRebuildFailure;
+    private final Counter cacheColdWaitTimeout;
     private final Counter mqRetryExhausted;
     private final Counter mqDeadLetter;
     private final Counter seckillCompensation;
+    private final Counter seckillLockBusy;
 
     public BusinessMetrics(MeterRegistry registry) {
         loginRateLimited = registry.counter("hmdp.login.rate_limited");
@@ -22,9 +24,11 @@ public class BusinessMetrics {
         cacheRedisHit = registry.counter("hmdp.cache.hit", "level", "redis");
         cacheDatabaseLoad = registry.counter("hmdp.cache.load", "source", "database");
         cacheRebuildFailure = registry.counter("hmdp.cache.rebuild.failure");
+        cacheColdWaitTimeout = registry.counter("hmdp.cache.cold_wait.timeout");
         mqRetryExhausted = registry.counter("hmdp.seckill.mq.retry_exhausted");
         mqDeadLetter = registry.counter("hmdp.seckill.mq.dead_letter");
         seckillCompensation = registry.counter("hmdp.seckill.compensation");
+        seckillLockBusy = registry.counter("hmdp.seckill.lock.busy");
     }
 
     public void loginRateLimited() { loginRateLimited.increment(); }
@@ -32,7 +36,9 @@ public class BusinessMetrics {
     public void cacheRedisHit() { cacheRedisHit.increment(); }
     public void cacheDatabaseLoad() { cacheDatabaseLoad.increment(); }
     public void cacheRebuildFailure() { cacheRebuildFailure.increment(); }
+    public void cacheColdWaitTimeout() { cacheColdWaitTimeout.increment(); }
     public void mqRetryExhausted() { mqRetryExhausted.increment(); }
     public void mqDeadLetter() { mqDeadLetter.increment(); }
     public void seckillCompensation() { seckillCompensation.increment(); }
+    public void seckillLockBusy() { seckillLockBusy.increment(); }
 }

@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 
 import lombok.RequiredArgsConstructor;
 import java.util.List;
+import java.util.ArrayList;
 
 /**
  * 应用启动时初始化店铺布隆过滤器。
@@ -32,18 +33,30 @@ public class BloomFilterInitializer implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
         try {
-            // 只查询 ID，避免加载店铺图片、地址等无关字段，减少启动期间的数据库开销。
-            // 避免旧版 MyBatis-Plus 在 JDK 17 下反射解析 Lambda 列名失败。
-            List<Shop> shops = shopService.query()
-                    .select("id")
-                    .list();
+            List<Long> shopIds = new ArrayList<>();
+            long lastId = 0L;
+            final int batchSize = 1000;
+            while (true) {
+                List<Shop> batch = shopService.query()
+                        .select("id")
+                        .gt("id", lastId)
+                        .orderByAsc("id")
+                        .last("limit " + batchSize)
+                        .list();
+                if (batch.isEmpty()) {
+                    break;
+                }
+                batch.forEach(shop -> shopIds.add(shop.getId()));
+                lastId = batch.get(batch.size() - 1).getId();
+                if (batch.size() < batchSize) {
+                    break;
+                }
+            }
 
-            shops.forEach(shop -> redisBloomFilter.addShop(shop.getId()));
-
-            // 全部 ID 写入成功后才设置 ready 标记。
-            // 查询代码看到 ready 标记后，才会相信过滤器的“不存在”判断。
-            redisBloomFilter.markShopFilterReady();
-            log.info("Initialized shop Bloom filter with {} entries", shops.size());
+            boolean rebuilt = redisBloomFilter.rebuildShopFilter(shopIds);
+            log.info("Shop Bloom filter rebuild {}, entries={}",
+                    rebuilt ? "completed" : "skipped because another instance owns the lock",
+                    shopIds.size());
         } catch (RuntimeException e) {
             // 初始化失败时不阻止应用启动。过滤器没有 ready 标记，查询会选择放行，
             // 保证真实店铺仍可查询，只是暂时失去防穿透能力。

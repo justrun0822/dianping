@@ -8,6 +8,7 @@ import com.hmdp.dto.Result;
 import com.hmdp.entity.Shop;
 import com.hmdp.mapper.ShopMapper;
 import com.hmdp.service.IShopService;
+import com.hmdp.service.ShopGeoIndexService;
 import com.hmdp.utils.CacheClient;
 import com.hmdp.utils.RedisBloomFilter;
 import com.hmdp.utils.RedisData;
@@ -24,6 +25,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -51,6 +53,7 @@ import static com.hmdp.utils.RedisConstants.SHOP_GEO_KEY;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop>
         implements IShopService {
 
@@ -68,6 +71,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop>
      * 店铺 ID 布隆过滤器，用于在查询缓存之前拦截一定不存在的 ID。
      */
     private final RedisBloomFilter redisBloomFilter;
+    private final ShopGeoIndexService shopGeoIndexService;
 
     /**
      * 根据 ID 查询店铺详情。
@@ -147,11 +151,18 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop>
             return Result.fail("店铺 ID 不能为空");
         }
 
+        Shop previous = getById(id);
         updateById(shop);
+        Shop updated = getById(id);
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
                 cacheClient.invalidate(CACHE_SHOP_KEY + id);
+                try {
+                    shopGeoIndexService.replace(previous, updated);
+                } catch (RuntimeException e) {
+                    log.error("Failed to update shop GEO projection, shopId={}", id, e);
+                }
             }
         });
         return Result.ok();
@@ -190,6 +201,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop>
                         RedisGeoCommands.GeoSearchCommandArgs
                                 .newGeoSearchArgs()
                                 .includeDistance()         // 返回店铺与中心点的距离
+                                .sortAscending()           // 按距离从近到远排序
                                 .limit(end));              // 最多返回 end 条
 
         if (results == null) {

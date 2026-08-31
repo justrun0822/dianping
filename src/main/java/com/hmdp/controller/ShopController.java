@@ -7,6 +7,7 @@ import com.hmdp.dto.ShopRequest;
 import cn.hutool.core.bean.BeanUtil;
 import com.hmdp.entity.Shop;
 import com.hmdp.service.IShopService;
+import com.hmdp.service.ShopGeoIndexService;
 import com.hmdp.utils.RedisBloomFilter;
 import com.hmdp.utils.SystemConstants;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -42,6 +43,7 @@ import lombok.RequiredArgsConstructor;
 public class ShopController {
     private final IShopService shopService;
     private final RedisBloomFilter redisBloomFilter;
+    private final ShopGeoIndexService shopGeoIndexService;
 
     /**
      * 查询店铺详情。
@@ -65,6 +67,7 @@ public class ShopController {
         Shop shop = BeanUtil.copyProperties(request, Shop.class);
         shopService.save(shop);
         redisBloomFilter.addShop(shop.getId());
+        shopGeoIndexService.add(shop);
         return Result.ok(shop.getId());
     }
 
