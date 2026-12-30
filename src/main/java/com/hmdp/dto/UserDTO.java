@@ -8,4 +8,5 @@ public class UserDTO {
     private String nickName;
     private String icon;
     private String role;
+    private String principalType;
 }

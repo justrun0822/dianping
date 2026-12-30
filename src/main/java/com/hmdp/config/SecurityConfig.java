@@ -44,20 +44,21 @@ public class SecurityConfig {
                                         "FORBIDDEN", "没有访问权限")))
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers(HttpMethod.POST,
-                                "/user/code", "/user/login", "/user/refresh",
-                                "/admin/login", "/admin/refresh").permitAll()
+                                "/user/code", "/user/login", "/user/refresh", "/user/logout",
+                                "/admin/login", "/admin/refresh", "/admin/logout").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/user/me", "/user/stats").authenticated()
                         .requestMatchers(HttpMethod.GET,
                                 "/shop/**",
                                 "/shop-type/**",
                                 "/voucher/list/**",
                                 "/blog/hot",
                                 "/blog/hot/rank",
-                                "/blog/{id}",
+                                "/blog/{id:\\d+}",
                                 "/blog/likes/**",
                                 "/blog/of/user",
                                 "/blog/of/shop/**",
                                 "/blog-comments/blog/**",
-                                "/user/{id}",
+                                "/user/{id:\\d+}",
                                 "/user/info/**",
                                 "/actuator/health/**",
                                 "/v3/api-docs/**",

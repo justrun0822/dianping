@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.hmdp.dto.Result;
 import com.hmdp.dto.ShopRequest;
 import com.hmdp.entity.Shop;
+import com.hmdp.security.RequireAdminPermission;
 import com.hmdp.service.IShopService;
 import com.hmdp.service.ShopGeoIndexService;
 import com.hmdp.utils.RedisBloomFilter;
@@ -62,6 +63,7 @@ public class ShopController {
      * <p>数据库插入成功后，需要立即将店铺 ID 加入 Bloom Filter。
      * 否则过滤器可能把新店铺误判为不存在，导致查询请求被提前拒绝。
      */
+    @RequireAdminPermission("shop:list")
     @PostMapping
     public Result saveShop(@Valid @RequestBody ShopRequest request) {
         Shop shop = BeanUtil.copyProperties(request, Shop.class);
@@ -88,6 +90,7 @@ public class ShopController {
      *
      * <p>Service 内部采用 Cache Aside：先更新数据库，再删除 Caffeine 和 Redis。
      */
+    @RequireAdminPermission("shop:list")
     @PutMapping
     public Result updateShop(@Valid @RequestBody ShopRequest request) {
         Shop shop = BeanUtil.copyProperties(request, Shop.class);
@@ -102,7 +105,7 @@ public class ShopController {
     @GetMapping("/of/type")
     public Result queryShopByType(
             @RequestParam("typeId") @NotNull Integer typeId,
-            @RequestParam(value = "current", defaultValue = "1") @Min(1) Integer current,
+            @RequestParam(value = "current", defaultValue = "1") @Min(1) @Max(500) Integer current,
             @RequestParam(value = "x", required = false) Double x,
             @RequestParam(value = "y", required = false) Double y,
             @RequestParam(value = "distance", defaultValue = "5000") @Min(100) @Max(50000) Double distance) {
@@ -117,7 +120,7 @@ public class ShopController {
     @GetMapping("/of/name")
     public Result queryShopByName(
             @RequestParam(value = "name", required = false) String name,
-            @RequestParam(value = "current", defaultValue = "1") @Min(1) Integer current) {
+            @RequestParam(value = "current", defaultValue = "1") @Min(1) @Max(500) Integer current) {
         Page<Shop> page = shopService.query()
                 .and(w -> w.eq("status", 1).or().isNull("status"))
                 .like(StrUtil.isNotBlank(name), "name", name)

@@ -5,6 +5,7 @@ import com.hmdp.dto.Result;
 import com.hmdp.dto.VoucherRequest;
 import cn.hutool.core.bean.BeanUtil;
 import com.hmdp.entity.Voucher;
+import com.hmdp.security.RequireAdminPermission;
 import com.hmdp.service.IVoucherService;
 import org.springframework.web.bind.annotation.*;
 
@@ -22,6 +23,7 @@ public class VoucherController {
      * @param request 优惠券信息
      * @return 优惠券id
      */
+    @RequireAdminPermission("voucher")
     @PostMapping
     public Result addVoucher(@Valid @RequestBody VoucherRequest request) {
         Voucher voucher = BeanUtil.copyProperties(request, Voucher.class);
@@ -35,6 +37,7 @@ public class VoucherController {
      * @param request 优惠券信息，包含秒杀信息
      * @return 优惠券id
      */
+    @RequireAdminPermission("voucher")
     @PostMapping("seckill")
     public Result addSeckillVoucher(@Valid @RequestBody VoucherRequest request) {
         Voucher voucher = BeanUtil.copyProperties(request, Voucher.class);

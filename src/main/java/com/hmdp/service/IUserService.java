@@ -20,6 +20,10 @@ public interface IUserService extends IService<User> {
 
     Result login(LoginFormDTO loginForm);
 
+    default Result login(LoginFormDTO loginForm, String clientIp) {
+        return login(loginForm);
+    }
+
     Result sign();
 
     Result signCount();

@@ -48,54 +48,51 @@ public class AdminAuthService {
         loginRateLimiter.clearAccountFailures(username);
 
         String accessToken = createAccessToken(admin);
-        RefreshTokenService.IssuedRefreshToken refresh = refreshTokenService.issue(admin.getId());
+        RefreshTokenService.IssuedRefreshToken refresh =
+                refreshTokenService.issue(admin.getId(), RefreshTokenService.SCOPE_ADMIN);
         return new IssuedAdminSession(accessToken, refresh.token());
     }
 
     public IssuedAdminSession refresh(String refreshToken) {
-        RefreshTokenService.IssuedRefreshToken rotated = refreshTokenService.rotate(refreshToken);
+        RefreshTokenService.IssuedRefreshToken rotated =
+                refreshTokenService.rotate(refreshToken, RefreshTokenService.SCOPE_ADMIN);
         AdminUser admin = adminUserMapper.selectById(rotated.userId());
         if (admin == null || Integer.valueOf(0).equals(admin.getStatus())) {
-            refreshTokenService.revoke(rotated.token());
+            refreshTokenService.revoke(rotated.token(), RefreshTokenService.SCOPE_ADMIN);
             throw new RefreshTokenException("ADMIN_SESSION_INVALID", "管理员账号不存在或已禁用");
         }
-        if (admin.getRoleId() != null) {
-            AdminRole role = adminRoleMapper.selectById(admin.getRoleId());
-            if (role != null && Integer.valueOf(0).equals(role.getStatus())) {
-                refreshTokenService.revoke(rotated.token());
-                throw new RefreshTokenException("ADMIN_ROLE_DISABLED", "管理员所属角色已禁用");
-            }
+        AdminRole role = admin.getRoleId() == null ? null : adminRoleMapper.selectById(admin.getRoleId());
+        if (role == null || Integer.valueOf(0).equals(role.getStatus())) {
+            refreshTokenService.revoke(rotated.token(), RefreshTokenService.SCOPE_ADMIN);
+            throw new RefreshTokenException("ADMIN_ROLE_DISABLED", "管理员所属角色不存在或已禁用");
         }
         return new IssuedAdminSession(createAccessToken(admin), rotated.token());
     }
 
     public AdminAuthDTOs.AdminInfo currentAdminInfo() {
         UserDTO principal = UserHolder.getUser();
-        if (principal == null) {
+        if (principal == null || principal.getId() == null) {
             throw new SecurityException("未登录");
         }
-        AdminUser admin = adminUserMapper.selectOne(
-                new QueryWrapper<AdminUser>().eq("username", principal.getNickName()));
-        if (admin == null) {
-            admin = adminUserMapper.selectById(principal.getId());
+        if (!JwtService.PRINCIPAL_ADMIN.equals(principal.getPrincipalType())) {
+            throw new SecurityException("无效的管理员凭证");
         }
+        AdminUser admin = adminUserMapper.selectById(principal.getId());
+        if (admin == null || Integer.valueOf(0).equals(admin.getStatus())) {
+            throw new SecurityException("管理员账号不存在或已禁用");
+        }
+        AdminRole role = admin.getRoleId() == null ? null : adminRoleMapper.selectById(admin.getRoleId());
+        if (role == null || Integer.valueOf(0).equals(role.getStatus())) {
+            throw new SecurityException("管理员所属角色不存在或已禁用");
+        }
+
         AdminAuthDTOs.AdminInfo info = new AdminAuthDTOs.AdminInfo();
-        if (admin != null) {
-            AdminRole role = admin.getRoleId() == null ? null : adminRoleMapper.selectById(admin.getRoleId());
-            info.setId(admin.getId());
-            info.setUsername(admin.getUsername());
-            info.setName(admin.getRealName());
-            info.setAvatar(admin.getAvatar() == null ? "" : admin.getAvatar());
-            info.setRoles(role != null ? List.of(role.getName()) : List.of("管理员"));
-            info.setPermissions(parsePermissions(role == null ? null : role.getPermissions()));
-            return info;
-        }
-        info.setId(principal.getId());
-        info.setUsername(principal.getNickName() != null ? principal.getNickName() : "admin");
-        info.setName(principal.getNickName() != null ? principal.getNickName() : "系统管理员");
-        info.setAvatar(principal.getIcon() == null ? "" : principal.getIcon());
-        info.setRoles(List.of("超级管理员"));
-        info.setPermissions(List.of("*"));
+        info.setId(admin.getId());
+        info.setUsername(admin.getUsername());
+        info.setName(admin.getRealName());
+        info.setAvatar(admin.getAvatar() == null ? "" : admin.getAvatar());
+        info.setRoles(List.of(role.getName()));
+        info.setPermissions(parsePermissions(role.getPermissions()));
         return info;
     }
 
@@ -104,13 +101,19 @@ public class AdminAuthService {
         if (token != null) {
             try {
                 Claims claims = jwtService.parseToken(token);
-                jwtBlacklistService.revoke(claims);
+                if (JwtService.PRINCIPAL_ADMIN.equals(jwtService.toUserDTO(claims).getPrincipalType())) {
+                    jwtBlacklistService.revoke(claims);
+                }
             } catch (JwtException | IllegalArgumentException ignored) {
                 // Invalid or expired tokens do not need blacklisting.
             }
         }
-        refreshTokenService.revoke(refreshToken);
+        refreshTokenService.revoke(refreshToken, RefreshTokenService.SCOPE_ADMIN);
         UserHolder.removeUser();
+    }
+
+    public void revokeAllSessions(Long adminId) {
+        refreshTokenService.revokeAllForPrincipal(RefreshTokenService.SCOPE_ADMIN, adminId);
     }
 
     public long refreshMaxAgeSeconds() {
@@ -132,11 +135,9 @@ public class AdminAuthService {
         if (Integer.valueOf(0).equals(admin.getStatus())) {
             throw new IllegalArgumentException("该管理员账号已被禁用");
         }
-        if (admin.getRoleId() != null) {
-            AdminRole role = adminRoleMapper.selectById(admin.getRoleId());
-            if (role != null && Integer.valueOf(0).equals(role.getStatus())) {
-                throw new IllegalArgumentException("该管理员所属角色已被禁用");
-            }
+        AdminRole role = admin.getRoleId() == null ? null : adminRoleMapper.selectById(admin.getRoleId());
+        if (role == null || Integer.valueOf(0).equals(role.getStatus())) {
+            throw new IllegalArgumentException("该管理员所属角色不存在或已禁用");
         }
     }
 
@@ -146,6 +147,7 @@ public class AdminAuthService {
         principal.setNickName(admin.getUsername());
         principal.setIcon(admin.getAvatar());
         principal.setRole("ADMIN");
+        principal.setPrincipalType(JwtService.PRINCIPAL_ADMIN);
         return jwtService.createToken(principal);
     }
 

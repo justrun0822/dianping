@@ -1,6 +1,8 @@
 package com.hmdp.dto.admin;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -45,6 +47,7 @@ public final class AdminSystemDTOs {
         private String password;
         private Long roleId;
         private String roleName;
+        @Min(0) @Max(1)
         private Integer status;
     }
 
@@ -81,6 +84,7 @@ public final class AdminSystemDTOs {
         private String description;
         private List<String> permissions;
         @NotNull
+        @Min(0) @Max(1)
         private Integer status;
     }
 }

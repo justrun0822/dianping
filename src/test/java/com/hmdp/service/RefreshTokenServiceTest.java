@@ -98,6 +98,37 @@ class RefreshTokenServiceTest {
     }
 
     @Test
+    void crossDomainRefreshTokenIsRejectedAcrossUserAndAdminScopes() {
+        RefreshTokenService.IssuedRefreshToken userRefresh =
+                service.issue(1L, RefreshTokenService.SCOPE_USER);
+
+        RefreshTokenException adminReject = assertThrows(
+                RefreshTokenException.class,
+                () -> service.rotate(userRefresh.token(), RefreshTokenService.SCOPE_ADMIN));
+        assertEquals("REFRESH_TOKEN_INVALID", adminReject.getErrorCode());
+
+        RefreshTokenService.IssuedRefreshToken adminRefresh =
+                service.issue(1L, RefreshTokenService.SCOPE_ADMIN);
+        RefreshTokenException userReject = assertThrows(
+                RefreshTokenException.class,
+                () -> service.rotate(adminRefresh.token(), RefreshTokenService.SCOPE_USER));
+        assertEquals("REFRESH_TOKEN_INVALID", userReject.getErrorCode());
+    }
+
+    @Test
+    void revokedBeforeTimestampRejectsPreviouslyIssuedRefreshTokens() {
+        RefreshTokenService.IssuedRefreshToken issued =
+                service.issue(7L, RefreshTokenService.SCOPE_ADMIN);
+        when(values.get("login:refresh:revoked-before:ADMIN:7"))
+                .thenReturn(String.valueOf(System.currentTimeMillis() + 10_000L));
+
+        RefreshTokenException error = assertThrows(
+                RefreshTokenException.class,
+                () -> service.rotate(issued.token(), RefreshTokenService.SCOPE_ADMIN));
+        assertEquals("REFRESH_TOKEN_REVOKED", error.getErrorCode());
+    }
+
+    @Test
     void cookieIsHttpOnlyStrictAndCanBeCleared() {
         RefreshTokenCookieService cookies = new RefreshTokenCookieService(true, "/api/user");
         MockHttpServletResponse response = new MockHttpServletResponse();

@@ -24,6 +24,9 @@ public final class RedisConstants {
     /** 可轮换 Refresh JWT 的服务端会话 Key：login:refresh:{jti}。 */
     public static final String REFRESH_TOKEN_KEY = "login:refresh:";
 
+    /** 按主体批量撤销 Refresh JWT 的时间戳门槛：login:refresh:revoked-before:{scope}:{id}。 */
+    public static final String REFRESH_TOKEN_REVOKED_BEFORE_KEY = "login:refresh:revoked-before:";
+
     /** 开发账号自动提权的互斥锁。 */
     public static final String SECURITY_BOOTSTRAP_ADMIN_LOCK = "security:bootstrap-admin-lock";
 

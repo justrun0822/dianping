@@ -61,7 +61,7 @@ class AdminAuthServiceTest {
     }
 
     @Test
-    void loginIssuesSessionChecksRateLimitAndRejectsInvalidCredentials() {
+    void loginIssuesAdminScopedSessionChecksRateLimitAndRejectsInvalidCredentials() {
         AdminRole role = new AdminRole()
                 .setId(1L)
                 .setName("超级管理员")
@@ -79,7 +79,7 @@ class AdminAuthServiceTest {
 
         when(adminUserMapper.selectOne(any())).thenReturn(admin);
         when(adminRoleMapper.selectById(1L)).thenReturn(role);
-        when(refreshTokenService.issue(10L)).thenReturn(
+        when(refreshTokenService.issue(10L, RefreshTokenService.SCOPE_ADMIN)).thenReturn(
                 new RefreshTokenService.IssuedRefreshToken(10L, "s1", "j1", "refresh.jwt"));
 
         AdminAuthDTOs.LoginRequest okReq = new AdminAuthDTOs.LoginRequest();
@@ -91,6 +91,7 @@ class AdminAuthServiceTest {
         UserDTO parsed = jwtService.toUserDTO(claims);
         assertEquals(10L, parsed.getId());
         assertEquals("ADMIN", parsed.getRole());
+        assertEquals(JwtService.PRINCIPAL_ADMIN, parsed.getPrincipalType());
         assertEquals("refresh.jwt", session.refreshToken());
         verify(rateLimiter).checkAllowed("admin", "127.0.0.1");
         verify(rateLimiter).clearAccountFailures("admin");
@@ -106,14 +107,14 @@ class AdminAuthServiceTest {
     }
 
     @Test
-    void refreshRotatesSessionAndRejectsDisabledAdmin() {
+    void refreshRotatesAdminScopedSessionAndRejectsDisabledAdmin() {
         AdminRole role = new AdminRole().setId(1L).setStatus(1);
         AdminUser admin = new AdminUser()
                 .setId(10L)
                 .setUsername("admin")
                 .setRoleId(1L)
                 .setStatus(1);
-        when(refreshTokenService.rotate("old.refresh")).thenReturn(
+        when(refreshTokenService.rotate("old.refresh", RefreshTokenService.SCOPE_ADMIN)).thenReturn(
                 new RefreshTokenService.IssuedRefreshToken(10L, "s1", "j2", "new.refresh"));
         when(adminUserMapper.selectById(10L)).thenReturn(admin);
         when(adminRoleMapper.selectById(1L)).thenReturn(role);
@@ -124,28 +125,30 @@ class AdminAuthServiceTest {
 
         admin.setStatus(0);
         assertThrows(RefreshTokenException.class, () -> service.refresh("old.refresh"));
-        verify(refreshTokenService).revoke("new.refresh");
+        verify(refreshTokenService).revoke("new.refresh", RefreshTokenService.SCOPE_ADMIN);
     }
 
     @Test
-    void currentAdminInfoAndLogoutUseStoredPermissionsAndRevokeBothTokens() {
+    void currentAdminInfoFailsClosedOnMissingDisabledOrWrongPrincipalType() {
         AdminRole role = new AdminRole()
                 .setId(2L)
                 .setName("运营管理员")
-                .setPermissions("[\"dashboard\",\"shop\"]");
+                .setPermissions("[\"dashboard\",\"shop\"]")
+                .setStatus(1);
         AdminUser admin = new AdminUser()
                 .setId(20L)
                 .setUsername("ops")
                 .setRealName("运营小明")
                 .setRoleId(2L)
                 .setStatus(1);
-        when(adminUserMapper.selectOne(any())).thenReturn(admin);
+        when(adminUserMapper.selectById(20L)).thenReturn(admin);
         when(adminRoleMapper.selectById(2L)).thenReturn(role);
 
         UserDTO principal = new UserDTO();
         principal.setId(20L);
         principal.setNickName("ops");
         principal.setRole("ADMIN");
+        principal.setPrincipalType(JwtService.PRINCIPAL_ADMIN);
         UserHolder.saveUser(principal);
 
         AdminAuthDTOs.AdminInfo info = service.currentAdminInfo();
@@ -153,9 +156,27 @@ class AdminAuthServiceTest {
         assertEquals(List.of("运营管理员"), info.getRoles());
         assertEquals(List.of("dashboard", "shop"), info.getPermissions());
 
+        // Deleted admin must fail closed (never fall back to wildcard "*").
+        when(adminUserMapper.selectById(20L)).thenReturn(null);
+        assertThrows(SecurityException.class, () -> service.currentAdminInfo());
+
+        // Disabled admin or disabled role must fail closed.
+        admin.setStatus(0);
+        when(adminUserMapper.selectById(20L)).thenReturn(admin);
+        assertThrows(SecurityException.class, () -> service.currentAdminInfo());
+        admin.setStatus(1);
+        role.setStatus(0);
+        assertThrows(SecurityException.class, () -> service.currentAdminInfo());
+
+        // C-end USER principal type must fail closed even with role=ADMIN.
+        role.setStatus(1);
+        principal.setPrincipalType(JwtService.PRINCIPAL_USER);
+        assertThrows(SecurityException.class, () -> service.currentAdminInfo());
+
+        principal.setPrincipalType(JwtService.PRINCIPAL_ADMIN);
         String jwt = jwtService.createToken(principal);
         service.logout("Bearer " + jwt, "refresh.jwt");
         verify(blacklistService).revoke(any(Claims.class));
-        verify(refreshTokenService).revoke("refresh.jwt");
+        verify(refreshTokenService).revoke("refresh.jwt", RefreshTokenService.SCOPE_ADMIN);
     }
 }

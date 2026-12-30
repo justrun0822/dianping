@@ -14,16 +14,25 @@ public class RefreshTokenCookieService {
 
     public static final String COOKIE_NAME = "hmdp_refresh";
     public static final String ADMIN_COOKIE_NAME = "hmdp_admin_refresh";
-    private static final String ADMIN_COOKIE_PATH = "/api/admin";
 
     private final boolean secure;
     private final String path;
+    private final String adminPath;
 
     public RefreshTokenCookieService(
             @Value("${hmdp.jwt.refresh-cookie-secure:false}") boolean secure,
             @Value("${hmdp.jwt.refresh-cookie-path:/api/user}") String path) {
+        this(secure, path, "/api/admin");
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public RefreshTokenCookieService(
+            @Value("${hmdp.jwt.refresh-cookie-secure:false}") boolean secure,
+            @Value("${hmdp.jwt.refresh-cookie-path:/api/user}") String path,
+            @Value("${hmdp.jwt.admin-refresh-cookie-path:/api/admin}") String adminPath) {
         this.secure = secure;
         this.path = path;
+        this.adminPath = adminPath;
     }
 
     public void write(HttpServletResponse response, String token, long maxAgeSeconds) {
@@ -35,11 +44,11 @@ public class RefreshTokenCookieService {
     }
 
     public void writeAdmin(HttpServletResponse response, String token, long maxAgeSeconds) {
-        add(response, ADMIN_COOKIE_NAME, ADMIN_COOKIE_PATH, token, Duration.ofSeconds(maxAgeSeconds));
+        add(response, ADMIN_COOKIE_NAME, adminPath, token, Duration.ofSeconds(maxAgeSeconds));
     }
 
     public void clearAdmin(HttpServletResponse response) {
-        add(response, ADMIN_COOKIE_NAME, ADMIN_COOKIE_PATH, "", Duration.ZERO);
+        add(response, ADMIN_COOKIE_NAME, adminPath, "", Duration.ZERO);
     }
 
     private void add(HttpServletResponse response, String cookieName, String cookiePath,

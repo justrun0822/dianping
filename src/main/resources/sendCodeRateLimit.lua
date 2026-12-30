@@ -2,20 +2,24 @@ if redis.call('EXISTS', KEYS[1]) == 1 then
     return 1
 end
 
-local hourly = redis.call('INCR', KEYS[2])
-if hourly == 1 then
-    redis.call('EXPIRE', KEYS[2], 3600)
+local perIp = tonumber(redis.call('GET', KEYS[3]) or '0')
+if perIp >= 20 then
+    return 3
 end
-if hourly > 10 then
+
+local hourly = tonumber(redis.call('GET', KEYS[2]) or '0')
+if hourly >= 10 then
     return 2
 end
 
-local perIp = redis.call('INCR', KEYS[3])
-if perIp == 1 then
-    redis.call('EXPIRE', KEYS[3], 60)
+local nextHourly = redis.call('INCR', KEYS[2])
+if nextHourly == 1 then
+    redis.call('EXPIRE', KEYS[2], 3600)
 end
-if perIp > 20 then
-    return 3
+
+local nextIp = redis.call('INCR', KEYS[3])
+if nextIp == 1 then
+    redis.call('EXPIRE', KEYS[3], 60)
 end
 
 redis.call('SET', KEYS[1], '1', 'EX', 60)

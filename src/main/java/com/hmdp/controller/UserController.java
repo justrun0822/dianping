@@ -6,6 +6,7 @@ import com.hmdp.dto.Result;
 import com.hmdp.dto.UserDTO;
 import com.hmdp.entity.User;
 import com.hmdp.entity.UserInfo;
+import com.hmdp.security.RequireAdminPermission;
 import com.hmdp.service.IUserInfoService;
 import com.hmdp.service.IUserService;
 import com.hmdp.service.JwtBlacklistService;
@@ -59,15 +60,17 @@ public class UserController {
     @PostMapping("/login")
     public Result login(
             @Valid @RequestBody LoginFormDTO loginForm,
+            HttpServletRequest request,
             HttpServletResponse response) {
-        Result result = userService.login(loginForm);
+        Result result = userService.login(loginForm, request.getRemoteAddr());
         if (!Boolean.TRUE.equals(result.getSuccess())) {
             return result;
         }
         String accessToken = String.valueOf(result.getData());
         Claims accessClaims = jwtService.parseToken(accessToken);
         RefreshTokenService.IssuedRefreshToken refreshToken =
-                refreshTokenService.issue(Long.valueOf(accessClaims.getSubject()));
+                refreshTokenService.issue(
+                        Long.valueOf(accessClaims.getSubject()), RefreshTokenService.SCOPE_USER);
         refreshTokenCookieService.write(
                 response, refreshToken.token(), refreshTokenService.maxAgeSeconds());
         return result;
@@ -79,15 +82,16 @@ public class UserController {
             String refreshToken,
             HttpServletResponse response) {
         RefreshTokenService.IssuedRefreshToken rotated =
-                refreshTokenService.rotate(refreshToken);
+                refreshTokenService.rotate(refreshToken, RefreshTokenService.SCOPE_USER);
         User user = userService.getById(rotated.userId());
         if (user == null || Integer.valueOf(0).equals(user.getStatus())) {
-            refreshTokenService.revoke(rotated.token());
+            refreshTokenService.revoke(rotated.token(), RefreshTokenService.SCOPE_USER);
             refreshTokenCookieService.clear(response);
             throw new com.hmdp.exception.RefreshTokenException(
                     "REFRESH_TOKEN_USER_MISSING", "登录用户不存在或已禁用");
         }
         UserDTO userDTO = BeanUtil.copyProperties(user, UserDTO.class);
+        userDTO.setPrincipalType(JwtService.PRINCIPAL_USER);
         String accessToken = jwtService.createToken(userDTO);
         refreshTokenCookieService.write(
                 response, rotated.token(), refreshTokenService.maxAgeSeconds());
@@ -104,12 +108,14 @@ public class UserController {
         if (token != null) {
             try {
                 Claims claims = jwtService.parseToken(token);
-                jwtBlacklistService.revoke(claims);
+                if (JwtService.PRINCIPAL_USER.equals(jwtService.toUserDTO(claims).getPrincipalType())) {
+                    jwtBlacklistService.revoke(claims);
+                }
             } catch (JwtException | IllegalArgumentException ignored) {
                 // 无效 token 没有可撤销的服务端状态。
             }
         }
-        refreshTokenService.revoke(refreshToken);
+        refreshTokenService.revoke(refreshToken, RefreshTokenService.SCOPE_USER);
         refreshTokenCookieService.clear(response);
         UserHolder.removeUser();
         return Result.ok();
@@ -160,6 +166,7 @@ public class UserController {
         return userService.signMonthDays();
     }
 
+    @RequireAdminPermission({"statistics", "dashboard"})
     @GetMapping("/uv/count")
     public Result uvCount(
             @RequestParam(value = "date", required = false) String date) {

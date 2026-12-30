@@ -37,6 +37,10 @@ public class JwtService {
     /** JWT 中保存用户头像地址的自定义 Claim 名称。 */
     private static final String CLAIM_ICON = "icon";
     private static final String CLAIM_ROLE = "role";
+    private static final String CLAIM_PRINCIPAL_TYPE = "principalType";
+
+    public static final String PRINCIPAL_USER = "USER";
+    public static final String PRINCIPAL_ADMIN = "ADMIN";
 
     /** HS256 签名与验签共用的对称密钥，由 Base64 配置解码得到。 */
     private final SecretKey signingKey;
@@ -112,6 +116,8 @@ public class JwtService {
                 .claim(CLAIM_NICK_NAME, user.getNickName())
                 .claim(CLAIM_ICON, user.getIcon())
                 .claim(CLAIM_ROLE, user.getRole() == null ? "USER" : user.getRole())
+                .claim(CLAIM_PRINCIPAL_TYPE, StrUtil.isBlank(user.getPrincipalType())
+                        ? PRINCIPAL_USER : user.getPrincipalType())
                 .signWith(signingKey, Jwts.SIG.HS256)
                 .compact();
     }
@@ -146,6 +152,8 @@ public class JwtService {
         user.setIcon(claims.get(CLAIM_ICON, String.class));
         String role = claims.get(CLAIM_ROLE, String.class);
         user.setRole(StrUtil.isBlank(role) ? "USER" : role);
+        String principalType = claims.get(CLAIM_PRINCIPAL_TYPE, String.class);
+        user.setPrincipalType(StrUtil.isBlank(principalType) ? PRINCIPAL_USER : principalType);
         return user;
     }
 

@@ -74,6 +74,7 @@ public final class AdminShopDTOs {
         private String phone;
         @Size(max = 512)
         private String description;
+        @Min(0) @Max(1)
         private Integer status;
     }
 
@@ -87,6 +88,7 @@ public final class AdminShopDTOs {
         private String icon;
         @Min(1)
         private Integer sort;
+        @Min(0) @Max(1)
         private Integer status;
     }
 }

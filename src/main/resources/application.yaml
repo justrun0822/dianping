@@ -1,7 +1,14 @@
 server:
   port: 8081
-  forward-headers-strategy: framework
+  forward-headers-strategy: native
+  tomcat:
+    remoteip:
+      internal-proxies: ${TRUSTED_PROXY_REGEX:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3}|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}|0:0:0:0:0:0:0:1|::1}
 spring:
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
   flyway:
     enabled: true
     baseline-on-migrate: true
@@ -68,6 +75,7 @@ hmdp:
     refresh-secret: ${JWT_REFRESH_SECRET:aG1kcC1kZXYtcmVmcmVzaC1qd3Qtc2VjcmV0LWNoYW5nZS1tZS0yMDI2}
     refresh-cookie-secure: ${JWT_REFRESH_COOKIE_SECURE:false}
     refresh-cookie-path: ${JWT_REFRESH_COOKIE_PATH:/api/user}
+    admin-refresh-cookie-path: ${JWT_ADMIN_REFRESH_COOKIE_PATH:/api/admin}
   security:
     bootstrap-admin-phone: ${ADMIN_PHONE:}
   admin:

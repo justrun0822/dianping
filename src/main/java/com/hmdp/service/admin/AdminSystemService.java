@@ -89,8 +89,16 @@ public class AdminSystemService {
         if (existing == null) {
             throw new IllegalArgumentException("管理员账号不存在");
         }
-        if (BUILTIN_ADMIN.equalsIgnoreCase(existing.getUsername()) && status == 0) {
-            throw new IllegalArgumentException("不能禁用内置超级管理员账号");
+        if (BUILTIN_ADMIN.equalsIgnoreCase(existing.getUsername())) {
+            if (status == 0) {
+                throw new IllegalArgumentException("不能禁用内置超级管理员账号");
+            }
+            if (!BUILTIN_ADMIN.equalsIgnoreCase(username)) {
+                throw new IllegalArgumentException("不能修改内置超级管理员登录账号");
+            }
+            if (!SUPER_ADMIN_CODE.equalsIgnoreCase(role.getCode())) {
+                throw new IllegalArgumentException("不能降级内置超级管理员角色");
+            }
         }
         Long duplicateOther = adminUserMapper.selectCount(
                 new QueryWrapper<AdminUser>().eq("username", username).ne("id", existing.getId()));
@@ -103,13 +111,18 @@ public class AdminSystemService {
                 .setRoleId(role.getId())
                 .setStatus(status)
                 .setUpdateTime(LocalDateTime.now());
+        boolean passwordChanged = false;
         if (StrUtil.isNotBlank(request.getPassword())) {
             if (request.getPassword().length() < 6) {
                 throw new IllegalArgumentException("密码长度至少 6 位");
             }
             existing.setPassword(passwordEncoder.encode(request.getPassword()));
+            passwordChanged = true;
         }
         adminUserMapper.updateById(existing);
+        if (passwordChanged || status == 0) {
+            adminAuthService.revokeAllSessions(existing.getId());
+        }
         return existing.getId();
     }
 
@@ -122,6 +135,7 @@ public class AdminSystemService {
         existing.setPassword(passwordEncoder.encode(newPassword));
         existing.setUpdateTime(LocalDateTime.now());
         adminUserMapper.updateById(existing);
+        adminAuthService.revokeAllSessions(id);
     }
 
     @Transactional
@@ -138,6 +152,7 @@ public class AdminSystemService {
             throw new IllegalArgumentException("不能删除当前登录账号");
         }
         adminUserMapper.deleteById(id);
+        adminAuthService.revokeAllSessions(id);
     }
 
     // -------------------- 角色与权限管理 --------------------

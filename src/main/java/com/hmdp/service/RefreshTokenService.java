@@ -16,20 +16,24 @@ import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
 import java.time.Duration;
-import java.util.Collections;
 import java.util.Date;
 import java.util.UUID;
 
 /**
- * Issues signed refresh JWTs while keeping their revocable session state in Redis.
- * Only the JWT id and non-sensitive user/session identifiers are stored server-side.
+ * Issues, rotates, and revokes refresh JWTs backed by one-time Redis session keys,
+ * with strict principal scope isolation between C-end users and admin accounts.
  */
 @Service
 public class RefreshTokenService {
 
-    private static final String TOKEN_TYPE = "refresh";
+    public static final String SCOPE_USER = "USER";
+    public static final String SCOPE_ADMIN = "ADMIN";
+
     private static final String TOKEN_TYPE_CLAIM = "tokenType";
-    private static final String SESSION_ID_CLAIM = "sessionId";
+    private static final String TOKEN_TYPE = "refresh";
+    private static final String SESSION_ID_CLAIM = "sid";
+    private static final String SCOPE_CLAIM = "scope";
+    private static final String ISSUED_AT_MS_CLAIM = "iatMs";
     private static final DefaultRedisScript<Long> ROTATE_SCRIPT;
 
     static {
@@ -40,9 +44,9 @@ public class RefreshTokenService {
 
     private final StringRedisTemplate redisTemplate;
     private final SecretKey signingKey;
-    private final JwtParser parser;
     private final String issuer;
     private final Duration lifetime;
+    private final JwtParser parser;
 
     public RefreshTokenService(
             StringRedisTemplate redisTemplate,
@@ -50,7 +54,7 @@ public class RefreshTokenService {
             @Value("${hmdp.jwt.refresh-issuer:hmdp-refresh}") String issuer,
             @Value("${hmdp.jwt.refresh-expiration-days:7}") long expirationDays) {
         if (expirationDays <= 0) {
-            throw new IllegalArgumentException("Refresh JWT expiration must be greater than zero");
+            throw new IllegalArgumentException("Refresh token expiration must be positive");
         }
         this.redisTemplate = redisTemplate;
         this.signingKey = Keys.hmacShaKeyFor(Decoders.BASE64.decode(base64Secret));
@@ -60,15 +64,27 @@ public class RefreshTokenService {
     }
 
     public IssuedRefreshToken issue(Long userId) {
-        return issue(userId, UUID.randomUUID().toString());
+        return issue(userId, SCOPE_USER);
+    }
+
+    public IssuedRefreshToken issue(Long userId, String scope) {
+        return issue(userId, normalizeScope(scope), UUID.randomUUID().toString());
     }
 
     public IssuedRefreshToken rotate(String refreshToken) {
+        return rotate(refreshToken, SCOPE_USER);
+    }
+
+    public IssuedRefreshToken rotate(String refreshToken, String expectedScope) {
+        String normalizedExpectedScope = normalizeScope(expectedScope);
         Claims claims = parse(refreshToken);
         String tokenType = claims.get(TOKEN_TYPE_CLAIM, String.class);
         String sessionId = claims.get(SESSION_ID_CLAIM, String.class);
-        if (!TOKEN_TYPE.equals(tokenType) || sessionId == null || sessionId.isBlank()) {
-            throw invalid("REFRESH_TOKEN_INVALID", "刷新令牌类型无效");
+        String scope = claims.get(SCOPE_CLAIM, String.class);
+        if (!TOKEN_TYPE.equals(tokenType)
+                || sessionId == null || sessionId.isBlank()
+                || !normalizedExpectedScope.equals(scope)) {
+            throw invalid("REFRESH_TOKEN_INVALID", "刷新令牌类型或作用域无效");
         }
 
         Long userId;
@@ -78,8 +94,13 @@ public class RefreshTokenService {
             throw invalid("REFRESH_TOKEN_INVALID", "刷新令牌用户无效");
         }
 
-        IssuedRefreshToken next = create(userId, sessionId);
-        String expectedValue = sessionValue(userId, sessionId);
+        if (isRevokedForPrincipal(normalizedExpectedScope, userId, resolveIssuedAtMs(claims))) {
+            redisTemplate.delete(key(claims.getId()));
+            throw invalid("REFRESH_TOKEN_REVOKED", "登录会话已失效，请重新登录");
+        }
+
+        IssuedRefreshToken next = create(userId, normalizedExpectedScope, sessionId);
+        String expectedValue = sessionValue(normalizedExpectedScope, userId, sessionId);
         Long rotated = redisTemplate.execute(
                 ROTATE_SCRIPT,
                 java.util.List.of(key(claims.getId()), key(next.jwtId())),
@@ -92,33 +113,54 @@ public class RefreshTokenService {
     }
 
     public void revoke(String refreshToken) {
+        revoke(refreshToken, SCOPE_USER);
+    }
+
+    public void revoke(String refreshToken, String expectedScope) {
         if (refreshToken == null || refreshToken.isBlank()) {
             return;
         }
         try {
+            String normalizedExpectedScope = normalizeScope(expectedScope);
             Claims claims = parse(refreshToken);
+            String scope = claims.get(SCOPE_CLAIM, String.class);
+            if (!normalizedExpectedScope.equals(scope)) {
+                return;
+            }
             redisTemplate.delete(key(claims.getId()));
         } catch (RefreshTokenException ignored) {
             // An invalid or expired refresh token has no usable server-side session.
         }
     }
 
+    public void revokeAllForPrincipal(String scope, Long userId) {
+        if (userId == null) {
+            return;
+        }
+        String normalizedScope = normalizeScope(scope);
+        redisTemplate.opsForValue().set(
+                revokedBeforeKey(normalizedScope, userId),
+                String.valueOf(System.currentTimeMillis()),
+                lifetime);
+    }
+
     public long maxAgeSeconds() {
         return lifetime.toSeconds();
     }
 
-    private IssuedRefreshToken issue(Long userId, String sessionId) {
-        IssuedRefreshToken issued = create(userId, sessionId);
+    private IssuedRefreshToken issue(Long userId, String scope, String sessionId) {
+        IssuedRefreshToken issued = create(userId, scope, sessionId);
         redisTemplate.opsForValue().set(
                 key(issued.jwtId()),
-                sessionValue(userId, sessionId),
+                sessionValue(scope, userId, sessionId),
                 lifetime);
         return issued;
     }
 
-    private IssuedRefreshToken create(Long userId, String sessionId) {
-        Date issuedAt = new Date();
-        Date expiration = new Date(issuedAt.getTime() + lifetime.toMillis());
+    private IssuedRefreshToken create(Long userId, String scope, String sessionId) {
+        long nowMs = System.currentTimeMillis();
+        Date issuedAt = new Date(nowMs);
+        Date expiration = new Date(nowMs + lifetime.toMillis());
         String jwtId = UUID.randomUUID().toString();
         String token = Jwts.builder()
                 .issuer(issuer)
@@ -128,6 +170,8 @@ public class RefreshTokenService {
                 .expiration(expiration)
                 .claim(TOKEN_TYPE_CLAIM, TOKEN_TYPE)
                 .claim(SESSION_ID_CLAIM, sessionId)
+                .claim(SCOPE_CLAIM, scope)
+                .claim(ISSUED_AT_MS_CLAIM, nowMs)
                 .signWith(signingKey, Jwts.SIG.HS256)
                 .compact();
         return new IssuedRefreshToken(userId, sessionId, jwtId, token);
@@ -144,12 +188,45 @@ public class RefreshTokenService {
         }
     }
 
+    private boolean isRevokedForPrincipal(String scope, Long userId, long issuedAtMs) {
+        String raw = redisTemplate.opsForValue().get(revokedBeforeKey(scope, userId));
+        if (raw == null || raw.isBlank()) {
+            return false;
+        }
+        try {
+            long revokedBefore = Long.parseLong(raw);
+            return issuedAtMs < revokedBefore;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
+    private long resolveIssuedAtMs(Claims claims) {
+        Object custom = claims.get(ISSUED_AT_MS_CLAIM);
+        if (custom instanceof Number number) {
+            return number.longValue();
+        }
+        Date issuedAt = claims.getIssuedAt();
+        return issuedAt == null ? 0L : issuedAt.getTime();
+    }
+
+    private String normalizeScope(String scope) {
+        if (SCOPE_ADMIN.equalsIgnoreCase(scope)) {
+            return SCOPE_ADMIN;
+        }
+        return SCOPE_USER;
+    }
+
     private String key(String jwtId) {
         return RedisConstants.REFRESH_TOKEN_KEY + jwtId;
     }
 
-    private String sessionValue(Long userId, String sessionId) {
-        return userId + ":" + sessionId;
+    private String revokedBeforeKey(String scope, Long userId) {
+        return RedisConstants.REFRESH_TOKEN_REVOKED_BEFORE_KEY + scope + ":" + userId;
+    }
+
+    private String sessionValue(String scope, Long userId, String sessionId) {
+        return scope + ":" + userId + ":" + sessionId;
     }
 
     private RefreshTokenException invalid(String code, String message) {
