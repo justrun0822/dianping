@@ -35,7 +35,7 @@ class InfrastructureContainersTest {
                 .dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
                 .locations("classpath:db/migration")
                 .load();
-        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(2);
+        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(4);
 
         try (var connection = MYSQL.createConnection("");
              var statement = connection.createStatement()) {
