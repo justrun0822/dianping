@@ -112,15 +112,10 @@ public class AdminContentAndOrderService {
         QueryWrapper<Blog> query = new QueryWrapper<>();
         if (StrUtil.isNotBlank(keyword)) {
             String trimmed = keyword.trim();
-            List<User> matchedUsers = userMapper.selectList(
-                    new QueryWrapper<User>().select("id").like("nick_name", trimmed));
-            Set<Long> matchedUserIds = matchedUsers.stream().map(User::getId).collect(Collectors.toSet());
-            query.and(w -> {
-                w.like("title", trimmed);
-                if (!matchedUserIds.isEmpty()) {
-                    w.or().in("user_id", matchedUserIds);
-                }
-            });
+            String like = "%" + trimmed + "%";
+            query.and(w -> w.like("title", trimmed)
+                    .or()
+                    .exists("SELECT 1 FROM tb_user u WHERE u.id = tb_blog.user_id AND u.nick_name LIKE {0}", like));
         }
         if (status != null) {
             query.eq("status", status);
@@ -204,26 +199,15 @@ public class AdminContentAndOrderService {
 
         if (StrUtil.isNotBlank(keyword)) {
             String trimmed = keyword.trim();
-            List<User> matchedUsers = userMapper.selectList(
-                    new QueryWrapper<User>().select("id").like("nick_name", trimmed));
-            Set<Long> matchedUserIds = matchedUsers.stream().map(User::getId).collect(Collectors.toSet());
+            String like = "%" + trimmed + "%";
             Long numericId = parseLongOrNull(trimmed);
             query.and(w -> {
-                boolean hasCondition = false;
                 if (numericId != null) {
-                    w.eq("id", numericId);
-                    hasCondition = true;
-                }
-                if (!matchedUserIds.isEmpty()) {
-                    if (hasCondition) {
-                        w.or().in("user_id", matchedUserIds);
-                    } else {
-                        w.in("user_id", matchedUserIds);
-                    }
-                    hasCondition = true;
-                }
-                if (!hasCondition) {
-                    w.apply("1 = 0");
+                    w.eq("id", numericId)
+                            .or()
+                            .exists("SELECT 1 FROM tb_user u WHERE u.id = tb_voucher_order.user_id AND u.nick_name LIKE {0}", like);
+                } else {
+                    w.exists("SELECT 1 FROM tb_user u WHERE u.id = tb_voucher_order.user_id AND u.nick_name LIKE {0}", like);
                 }
             });
         }
@@ -231,13 +215,7 @@ public class AdminContentAndOrderService {
             query.eq("status", status);
         }
         if (type != null) {
-            List<Voucher> typedVouchers = voucherMapper.selectList(
-                    new QueryWrapper<Voucher>().select("id").eq("type", type));
-            Set<Long> voucherIds = typedVouchers.stream().map(Voucher::getId).collect(Collectors.toSet());
-            if (voucherIds.isEmpty()) {
-                return new PageResultDTO<>(Collections.emptyList(), 0L, safeCurrent, safeSize);
-            }
-            query.in("voucher_id", voucherIds);
+            query.exists("SELECT 1 FROM tb_voucher v WHERE v.id = tb_voucher_order.voucher_id AND v.type = {0}", type);
         }
         if (StrUtil.isNotBlank(startDate)) {
             LocalDateTime from = LocalDate.parse(startDate.trim()).atStartOfDay();

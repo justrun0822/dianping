@@ -5,6 +5,7 @@ import com.hmdp.dto.BlogCommentRequest;
 import com.hmdp.dto.Result;
 import com.hmdp.service.IBlogCommentsService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
 import lombok.RequiredArgsConstructor;
@@ -34,7 +35,7 @@ public class BlogCommentsController {
     @GetMapping("/blog/{blogId}")
     public Result queryByBlogId(
             @PathVariable("blogId") @Positive Long blogId,
-            @RequestParam(value = "current", defaultValue = "1") @Min(1) Integer current) {
+            @RequestParam(value = "current", defaultValue = "1") @Min(1) @Max(500) Integer current) {
         return blogCommentsService.queryByBlogId(blogId, current);
     }
 }

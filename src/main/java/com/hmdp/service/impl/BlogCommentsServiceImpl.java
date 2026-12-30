@@ -52,7 +52,7 @@ public class BlogCommentsServiceImpl extends ServiceImpl<BlogCommentsMapper, Blo
     @Transactional
     public Result saveComment(BlogCommentRequest request) {
         Blog blog = blogMapper.selectById(request.getBlogId());
-        if (blog == null) {
+        if (blog == null || (blog.getStatus() != null && blog.getStatus() != 1)) {
             return Result.notFound("博客不存在");
         }
 

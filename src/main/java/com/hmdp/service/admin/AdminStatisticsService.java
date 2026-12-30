@@ -2,7 +2,6 @@ package com.hmdp.service.admin;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.hmdp.entity.Shop;
-import com.hmdp.entity.ShopType;
 import com.hmdp.entity.User;
 import com.hmdp.entity.Voucher;
 import com.hmdp.entity.VoucherOrder;
@@ -19,14 +18,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
-import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -53,30 +48,11 @@ public class AdminStatisticsService {
         long monthShops = safeCount(shopMapper.selectCount(
                 new QueryWrapper<Shop>().ge("create_time", startOfMonth)));
 
-        List<VoucherOrder> allOrders = voucherOrderMapper.selectList(
-                new QueryWrapper<VoucherOrder>().select("id", "voucher_id", "status", "create_time"));
-        Map<Long, Long> payValuesByVoucher = loadPayValues(allOrders);
-
-        long totalOrders = allOrders.size();
-        long todayOrders = 0L;
-        long totalSalesFen = 0L;
-        long todaySalesFen = 0L;
-
-        for (VoucherOrder order : allOrders) {
-            long amount = payValuesByVoucher.getOrDefault(order.getVoucherId(), 0L);
-            boolean canceled = Integer.valueOf(4).equals(order.getStatus())
-                    || Integer.valueOf(6).equals(order.getStatus());
-            if (!canceled) {
-                totalSalesFen += amount;
-            }
-            if (order.getCreateTime() != null && !order.getCreateTime().isBefore(startOfToday)) {
-                todayOrders++;
-                if (!canceled) {
-                    todaySalesFen += amount;
-                }
-            }
-        }
-
+        Map<String, Object> orderSummary = voucherOrderMapper.selectOrderSalesOverview(startOfToday);
+        long totalOrders = extractLong(orderSummary, "totalOrders");
+        long todayOrders = extractLong(orderSummary, "todayOrders");
+        long totalSalesFen = extractLong(orderSummary, "totalSalesFen");
+        long todaySalesFen = extractLong(orderSummary, "todaySalesFen");
         long todayUv = uvStatisticsService.count(today);
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -97,12 +73,14 @@ public class AdminStatisticsService {
         LocalDate end = LocalDate.now();
         LocalDate start = end.minusDays(safeDays - 1L);
 
-        List<User> users = userMapper.selectList(
-                new QueryWrapper<User>().select("create_time").ge("create_time", start.atStartOfDay()));
-        Map<LocalDate, Long> counts = new HashMap<>();
-        for (User user : users) {
-            if (user.getCreateTime() != null) {
-                counts.merge(user.getCreateTime().toLocalDate(), 1L, Long::sum);
+        List<Map<String, Object>> rows = userMapper.selectDailyUserTrend(start.atStartOfDay());
+        Map<String, Long> counts = new HashMap<>();
+        if (rows != null) {
+            for (Map<String, Object> row : rows) {
+                Object day = row.get("day");
+                if (day != null) {
+                    counts.put(String.valueOf(day), extractLong(row, "cnt"));
+                }
             }
         }
 
@@ -112,7 +90,7 @@ public class AdminStatisticsService {
             Map<String, Object> point = new LinkedHashMap<>();
             point.put("date", date.format(LABEL_FORMATTER));
             point.put("fullDate", date.toString());
-            point.put("count", counts.getOrDefault(date, 0L));
+            point.put("count", counts.getOrDefault(date.toString(), 0L));
             trend.add(point);
         }
         return trend;
@@ -123,61 +101,47 @@ public class AdminStatisticsService {
         LocalDate end = LocalDate.now();
         LocalDate start = end.minusDays(safeDays - 1L);
 
-        List<VoucherOrder> orders = voucherOrderMapper.selectList(
-                new QueryWrapper<VoucherOrder>()
-                        .select("voucher_id", "status", "create_time")
-                        .ge("create_time", start.atStartOfDay()));
-        Map<Long, Long> payValuesByVoucher = loadPayValues(orders);
-
-        Map<LocalDate, Long> orderCounts = new HashMap<>();
-        Map<LocalDate, Long> salesFenByDate = new HashMap<>();
-        for (VoucherOrder order : orders) {
-            if (order.getCreateTime() == null) {
-                continue;
-            }
-            LocalDate date = order.getCreateTime().toLocalDate();
-            orderCounts.merge(date, 1L, Long::sum);
-            boolean canceled = Integer.valueOf(4).equals(order.getStatus())
-                    || Integer.valueOf(6).equals(order.getStatus());
-            if (!canceled) {
-                long amount = payValuesByVoucher.getOrDefault(order.getVoucherId(), 0L);
-                salesFenByDate.merge(date, amount, Long::sum);
+        List<Map<String, Object>> rows = voucherOrderMapper.selectDailyOrderTrend(start.atStartOfDay());
+        Map<String, Long> orderCounts = new HashMap<>();
+        Map<String, Long> salesFenByDate = new HashMap<>();
+        if (rows != null) {
+            for (Map<String, Object> row : rows) {
+                Object day = row.get("day");
+                if (day != null) {
+                    String key = String.valueOf(day);
+                    orderCounts.put(key, extractLong(row, "orders"));
+                    salesFenByDate.put(key, extractLong(row, "salesFen"));
+                }
             }
         }
 
         List<Map<String, Object>> trend = new ArrayList<>(safeDays);
         for (int i = 0; i < safeDays; i++) {
             LocalDate date = start.plusDays(i);
+            String key = date.toString();
             Map<String, Object> point = new LinkedHashMap<>();
             point.put("date", date.format(LABEL_FORMATTER));
-            point.put("fullDate", date.toString());
-            point.put("orders", orderCounts.getOrDefault(date, 0L));
-            point.put("sales", roundYuan(salesFenByDate.getOrDefault(date, 0L)));
+            point.put("fullDate", key);
+            point.put("orders", orderCounts.getOrDefault(key, 0L));
+            point.put("sales", roundYuan(salesFenByDate.getOrDefault(key, 0L)));
             trend.add(point);
         }
         return trend;
     }
 
     public List<Map<String, Object>> shopTypeStats() {
-        Map<Long, String> typeNames = shopTypeMapper.selectList(null).stream()
-                .collect(Collectors.toMap(ShopType::getId, ShopType::getName, (a, b) -> a));
-        List<Shop> shops = shopMapper.selectList(new QueryWrapper<Shop>().select("type_id"));
-        Map<Long, Long> countsByType = new HashMap<>();
-        for (Shop shop : shops) {
-            if (shop.getTypeId() != null) {
-                countsByType.merge(shop.getTypeId(), 1L, Long::sum);
-            }
+        List<Map<String, Object>> rows = shopMapper.selectShopTypeDistribution();
+        if (rows == null || rows.isEmpty()) {
+            return List.of();
         }
-        List<Map<String, Object>> items = new ArrayList<>();
-        countsByType.entrySet().stream()
-                .sorted((a, b) -> Long.compare(b.getValue(), a.getValue()))
-                .forEach(entry -> {
-                    Map<String, Object> item = new LinkedHashMap<>();
-                    item.put("typeId", entry.getKey());
-                    item.put("name", typeNames.getOrDefault(entry.getKey(), "其他"));
-                    item.put("value", entry.getValue());
-                    items.add(item);
-                });
+        List<Map<String, Object>> items = new ArrayList<>(rows.size());
+        for (Map<String, Object> row : rows) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("typeId", extractLong(row, "typeId"));
+            item.put("name", row.get("name") == null ? "其他" : String.valueOf(row.get("name")));
+            item.put("value", extractLong(row, "value"));
+            items.add(item);
+        }
         return items;
     }
 
@@ -205,21 +169,6 @@ public class AdminStatisticsService {
         return stage;
     }
 
-    private Map<Long, Long> loadPayValues(List<VoucherOrder> orders) {
-        Set<Long> voucherIds = orders.stream()
-                .map(VoucherOrder::getVoucherId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-        if (voucherIds.isEmpty()) {
-            return Collections.emptyMap();
-        }
-        return voucherMapper.selectByIds(voucherIds).stream()
-                .collect(Collectors.toMap(
-                        Voucher::getId,
-                        v -> v.getPayValue() == null ? 0L : v.getPayValue(),
-                        (a, b) -> a));
-    }
-
     private int clampDays(int days) {
         if (days <= 0) {
             return 7;
@@ -229,6 +178,32 @@ public class AdminStatisticsService {
 
     private long safeCount(Long value) {
         return value == null ? 0L : value;
+    }
+
+    private long extractLong(Map<String, Object> map, String key) {
+        if (map == null || map.isEmpty()) {
+            return 0L;
+        }
+        Object raw = map.get(key);
+        if (raw == null) {
+            for (Map.Entry<String, Object> entry : map.entrySet()) {
+                if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(key)) {
+                    raw = entry.getValue();
+                    break;
+                }
+            }
+        }
+        if (raw instanceof Number number) {
+            return number.longValue();
+        }
+        if (raw == null) {
+            return 0L;
+        }
+        try {
+            return Long.parseLong(String.valueOf(raw));
+        } catch (NumberFormatException e) {
+            return 0L;
+        }
     }
 
     private double roundYuan(long fen) {

@@ -51,9 +51,14 @@ public class SeckillVoucherListener {
     @RabbitListener(queues = "QA")
     public void handleOrder(Message message, Channel channel) throws Exception {
         long deliveryTag = message.getMessageProperties().getDeliveryTag();
+        String body = new String(message.getBody(), StandardCharsets.UTF_8);
+        VoucherOrder voucherOrder = parseValidOrder(body);
+        if (voucherOrder == null) {
+            log.error("Malformed voucher order message discarded: {}", body);
+            channel.basicReject(deliveryTag, false);
+            return;
+        }
         try {
-            String body = new String(message.getBody(), StandardCharsets.UTF_8);
-            VoucherOrder voucherOrder = JSONUtil.toBean(body, VoucherOrder.class);
             RETRY_TEMPLATE.execute(context -> {
                 voucherOrderService.createVoucherOrder(voucherOrder);
                 return null;
@@ -67,12 +72,8 @@ public class SeckillVoucherListener {
             }
             channel.basicNack(deliveryTag, false, true);
         } catch (PermanentOrderException e) {
-            String body = new String(message.getBody(), StandardCharsets.UTF_8);
-            VoucherOrder voucherOrder = JSONUtil.toBean(body, VoucherOrder.class);
             log.warn("Voucher order permanently rejected; routing to dead-letter queue, orderId={}",
                     voucherOrder.getId());
-            // The DLQ consumer owns compensation. Keeping one compensation path makes
-            // permanent failures observable and prevents an ACK-before-compensation gap.
             channel.basicReject(deliveryTag, false);
         } catch (Exception e) {
             metrics.mqRetryExhausted();
@@ -85,8 +86,14 @@ public class SeckillVoucherListener {
     public void handleDeadLetter(Message message, Channel channel) throws Exception {
         long deliveryTag = message.getMessageProperties().getDeliveryTag();
         String body = new String(message.getBody(), StandardCharsets.UTF_8);
+        VoucherOrder voucherOrder = parseValidOrder(body);
+        if (voucherOrder == null) {
+            metrics.mqDeadLetter();
+            log.error("Poison dead-letter message discarded without requeue: {}", body);
+            channel.basicAck(deliveryTag, false);
+            return;
+        }
         try {
-            VoucherOrder voucherOrder = JSONUtil.toBean(body, VoucherOrder.class);
             voucherOrderService.cancelReservation(voucherOrder);
             metrics.mqDeadLetter();
             metrics.seckillCompensation();
@@ -95,7 +102,27 @@ public class SeckillVoucherListener {
             channel.basicAck(deliveryTag, false);
         } catch (Exception e) {
             log.error("Failed to compensate dead-letter voucher order: {}", body, e);
-            channel.basicNack(deliveryTag, false, true);
+            if (lockBusyBackoffMs > 0L) {
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(Math.max(200L, lockBusyBackoffMs)));
+            }
+            boolean alreadyRedelivered = Boolean.TRUE.equals(message.getMessageProperties().isRedelivered());
+            channel.basicNack(deliveryTag, false, !alreadyRedelivered);
+        }
+    }
+
+    private VoucherOrder parseValidOrder(String body) {
+        if (body == null || body.isBlank()) {
+            return null;
+        }
+        try {
+            VoucherOrder order = JSONUtil.toBean(body, VoucherOrder.class);
+            if (order == null || order.getId() == null
+                    || order.getVoucherId() == null || order.getUserId() == null) {
+                return null;
+            }
+            return order;
+        } catch (RuntimeException e) {
+            return null;
         }
     }
 }

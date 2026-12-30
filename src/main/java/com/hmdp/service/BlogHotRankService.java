@@ -115,6 +115,7 @@ public class BlogHotRankService {
 
     private void writeSnapshotPaged() {
         LocalDate today = LocalDate.now();
+        LocalDateTime startOfMonth = today.withDayOfMonth(1).atStartOfDay();
         String suffix = ":building:" + UUID.randomUUID();
         String stableDayKey = rankKey(ResultType.DAY, today);
         String stableWeekKey = rankKey(ResultType.WEEK, today);
@@ -125,43 +126,55 @@ public class BlogHotRankService {
         byte[] dayKey = stringRedisTemplate.getStringSerializer().serialize(temporaryDayKey);
         byte[] weekKey = stringRedisTemplate.getStringSerializer().serialize(temporaryWeekKey);
         byte[] monthKey = stringRedisTemplate.getStringSerializer().serialize(temporaryMonthKey);
-        long lastId = 0L;
-        final int batchSize = 1000;
-        while (true) {
-            List<Blog> blogs = blogMapper.selectList(new QueryWrapper<Blog>()
-                    .select("id", "liked", "comments", "create_time", "status")
-                    .and(w -> w.eq("status", 1).or().isNull("status"))
-                    .gt("id", lastId)
-                    .orderByAsc("id")
-                    .last("limit " + batchSize));
-            if (blogs == null || blogs.isEmpty()) {
-                break;
-            }
-            stringRedisTemplate.executePipelined((RedisCallback<Object>) connection -> {
-                for (Blog blog : blogs) {
-                    double score = calculateHotScore(blog);
-                    byte[] value = stringRedisTemplate.getStringSerializer()
-                            .serialize(blog.getId().toString());
-                    if (isToday(blog.getCreateTime())) {
-                        connection.zSetCommands().zAdd(dayKey, score, value);
-                    }
-                    if (isThisWeek(blog.getCreateTime())) {
-                        connection.zSetCommands().zAdd(weekKey, score, value);
-                    }
-                    if (isThisMonth(blog.getCreateTime())) {
-                        connection.zSetCommands().zAdd(monthKey, score, value);
-                    }
+        boolean promoted = false;
+        try {
+            long lastId = 0L;
+            final int batchSize = 1000;
+            while (true) {
+                List<Blog> blogs = blogMapper.selectList(new QueryWrapper<Blog>()
+                        .select("id", "liked", "comments", "create_time", "status")
+                        .and(w -> w.eq("status", 1).or().isNull("status"))
+                        .ge("create_time", startOfMonth)
+                        .gt("id", lastId)
+                        .orderByAsc("id")
+                        .last("limit " + batchSize));
+                if (blogs == null || blogs.isEmpty()) {
+                    break;
                 }
-                return null;
-            });
-            lastId = blogs.get(blogs.size() - 1).getId();
-            if (blogs.size() < batchSize) {
-                break;
+                stringRedisTemplate.executePipelined((RedisCallback<Object>) connection -> {
+                    for (Blog blog : blogs) {
+                        double score = calculateHotScore(blog);
+                        byte[] value = stringRedisTemplate.getStringSerializer()
+                                .serialize(blog.getId().toString());
+                        if (isToday(blog.getCreateTime())) {
+                            connection.zSetCommands().zAdd(dayKey, score, value);
+                        }
+                        if (isThisWeek(blog.getCreateTime())) {
+                            connection.zSetCommands().zAdd(weekKey, score, value);
+                        }
+                        if (isThisMonth(blog.getCreateTime())) {
+                            connection.zSetCommands().zAdd(monthKey, score, value);
+                        }
+                    }
+                    connection.keyCommands().expire(dayKey, 600);
+                    connection.keyCommands().expire(weekKey, 600);
+                    connection.keyCommands().expire(monthKey, 600);
+                    return null;
+                });
+                lastId = blogs.get(blogs.size() - 1).getId();
+                if (blogs.size() < batchSize) {
+                    break;
+                }
+            }
+            promote(temporaryDayKey, stableDayKey, DAY_RANK_TTL_DAYS);
+            promote(temporaryWeekKey, stableWeekKey, WEEK_RANK_TTL_DAYS);
+            promote(temporaryMonthKey, stableMonthKey, MONTH_RANK_TTL_DAYS);
+            promoted = true;
+        } finally {
+            if (!promoted) {
+                stringRedisTemplate.delete(List.of(temporaryDayKey, temporaryWeekKey, temporaryMonthKey));
             }
         }
-        promote(temporaryDayKey, stableDayKey, DAY_RANK_TTL_DAYS);
-        promote(temporaryWeekKey, stableWeekKey, WEEK_RANK_TTL_DAYS);
-        promote(temporaryMonthKey, stableMonthKey, MONTH_RANK_TTL_DAYS);
     }
 
     private void writeScore(String key, Long blogId, double score, long ttlDays) {

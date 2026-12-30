@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 /** Rebuildable Redis Set projection for common-follow queries. */
 @Slf4j
@@ -70,6 +71,7 @@ public class FollowRedisIndexService implements ApplicationRunner {
                                     + ":building:" + runId);
                     redisTemplate.opsForSet().add(
                             temporaryKey, follow.getFollowUserId().toString());
+                    redisTemplate.expire(temporaryKey, 10, TimeUnit.MINUTES);
                 }
                 lastId = batch.get(batch.size() - 1).getId();
                 if (batch.size() < batchSize) {
@@ -80,9 +82,11 @@ public class FollowRedisIndexService implements ApplicationRunner {
             Set<String> previousUsers = redisTemplate.opsForSet()
                     .members(RedisConstants.FOLLOW_INDEX_USERS_KEY);
             for (Map.Entry<Long, String> entry : temporaryKeys.entrySet()) {
+                redisTemplate.persist(entry.getValue());
                 redisTemplate.rename(
                         entry.getValue(), RedisConstants.FOLLOWS_KEY + entry.getKey());
             }
+            temporaryKeys.clear();
             if (previousUsers != null) {
                 for (String previousUser : previousUsers) {
                     if (!userIds.contains(Long.valueOf(previousUser))) {
@@ -98,6 +102,9 @@ public class FollowRedisIndexService implements ApplicationRunner {
             }
             log.info("Rebuilt follow Set projection, users={}", userIds.size());
         } finally {
+            if (!temporaryKeys.isEmpty()) {
+                redisTemplate.delete(temporaryKeys.values());
+            }
             if (lock.isHeldByCurrentThread()) {
                 lock.unlock();
             }

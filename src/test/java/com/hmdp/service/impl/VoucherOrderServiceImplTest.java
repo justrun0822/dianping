@@ -16,6 +16,7 @@ import org.redisson.api.RLock;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,8 +31,10 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -94,7 +97,7 @@ class VoucherOrderServiceImplTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void seckillLazyLoadsWindowOnCacheMissAndRejectsInactiveWindow() {
+    void seckillReturns64BitOrderIdAsStringAndLazyLoadsWindow() {
         UserDTO user = new UserDTO();
         user.setId(33L);
         UserHolder.saveUser(user);
@@ -105,7 +108,8 @@ class VoucherOrderServiceImplTest {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         HashOperations<String, Object, Object> hashes = mock(HashOperations.class);
         when(redis.opsForHash()).thenReturn(hashes);
-        when(idWorker.nextId("order")).thenReturn(101L, 102L);
+        long largeOrderId = 674_123_456_789_012_345L;
+        when(idWorker.nextId("order")).thenReturn(101L, 102L, largeOrderId);
 
         SeckillVoucher voucher = new SeckillVoucher();
         voucher.setVoucherId(22L);
@@ -114,7 +118,7 @@ class VoucherOrderServiceImplTest {
         when(seckillVoucherService.getById(22L)).thenReturn(voucher);
 
         when(redis.execute(any(DefaultRedisScript.class), anyList(), anyString(), anyString(), anyString(), anyString()))
-                .thenReturn(-2L, 3L, 4L);
+                .thenReturn(-2L, 3L, 4L, 0L);
 
         VoucherOrderServiceImpl service = new VoucherOrderServiceImpl(
                 seckillVoucherService, rabbitTemplate, idWorker, redis,
@@ -128,6 +132,40 @@ class VoucherOrderServiceImplTest {
         Result ended = service.seckillVoucher(22L);
         assertFalse(Boolean.TRUE.equals(ended.getSuccess()));
         assertEquals("秒杀已经结束", ended.getErrorMsg());
-        verify(rabbitTemplate, never()).convertAndSend(anyString(), anyString(), any(Object.class), any(), any());
+
+        Result accepted = service.seckillVoucher(22L);
+        assertTrue(Boolean.TRUE.equals(accepted.getSuccess()));
+        assertEquals(String.valueOf(largeOrderId), accepted.getData());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void reconcilerSkipsBrokerConfirmedPublishedOrdersToAvoidPrematureRollback() {
+        ISeckillVoucherService seckillVoucherService = mock(ISeckillVoucherService.class);
+        RabbitTemplate rabbitTemplate = mock(RabbitTemplate.class);
+        RedisIdWorker idWorker = mock(RedisIdWorker.class);
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        ValueOperations<String, String> values = mock(ValueOperations.class);
+        HashOperations<String, Object, Object> hashes = mock(HashOperations.class);
+        ZSetOperations<String, String> zSet = mock(ZSetOperations.class);
+        when(redis.opsForValue()).thenReturn(values);
+        when(redis.opsForHash()).thenReturn(hashes);
+        when(redis.opsForZSet()).thenReturn(zSet);
+        when(values.setIfAbsent(anyString(), anyString(), anyLong(), any(TimeUnit.class))).thenReturn(true);
+        when(hashes.entries(RedisConstants.SECKILL_RESERVATION_KEY + "501")).thenReturn(Map.of(
+                "status", "PUBLISHED",
+                "publishAttempts", "5",
+                "voucherId", "22",
+                "userId", "33"));
+
+        VoucherOrderServiceImpl service = spy(new VoucherOrderServiceImpl(
+                seckillVoucherService, rabbitTemplate, idWorker, redis,
+                mock(DistributedLockManager.class), mock(TransactionTemplate.class)));
+        doReturn(null).when(service).getById(501L);
+
+        service.republishPendingOrder(501L);
+
+        verify(zSet).remove(RedisConstants.SECKILL_PENDING_KEY, "501");
+        verify(redis, never()).execute(any(DefaultRedisScript.class), anyList(), anyString(), anyString(), anyString(), anyString());
     }
 }

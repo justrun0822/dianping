@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 /** Rebuildable Redis GEO projection backed by the MySQL shop table. */
 @Slf4j
@@ -83,6 +84,7 @@ public class ShopGeoIndexService implements ApplicationRunner {
                                 new Point(shop.getX(), shop.getY()),
                                 shop.getId().toString());
                     }
+                    redisTemplate.expire(temporaryKey, 10, TimeUnit.MINUTES);
                 });
                 lastId = batch.get(batch.size() - 1).getId();
                 if (batch.size() < batchSize) {
@@ -93,9 +95,11 @@ public class ShopGeoIndexService implements ApplicationRunner {
             Set<String> previousTypes = redisTemplate.opsForSet()
                     .members(RedisConstants.SHOP_GEO_TYPES_KEY);
             for (Map.Entry<Long, String> entry : temporaryKeys.entrySet()) {
+                redisTemplate.persist(entry.getValue());
                 redisTemplate.rename(
                         entry.getValue(), RedisConstants.SHOP_GEO_KEY + entry.getKey());
             }
+            temporaryKeys.clear();
             if (previousTypes != null) {
                 for (String previousType : previousTypes) {
                     if (!typeIds.contains(Long.valueOf(previousType))) {
@@ -111,6 +115,9 @@ public class ShopGeoIndexService implements ApplicationRunner {
             }
             log.info("Rebuilt shop GEO projection, types={}", typeIds.size());
         } finally {
+            if (!temporaryKeys.isEmpty()) {
+                redisTemplate.delete(temporaryKeys.values());
+            }
             if (lock.isHeldByCurrentThread()) {
                 lock.unlock();
             }

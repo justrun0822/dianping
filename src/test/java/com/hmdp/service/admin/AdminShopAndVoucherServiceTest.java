@@ -102,7 +102,7 @@ class AdminShopAndVoucherServiceTest {
     }
 
     @Test
-    void disablingShopInvalidatesCacheAndRemovesGeoProjection() {
+    void togglingShopStatusSyncsCacheGeoAndBloomFilterOnReenable() {
         Shop existing = new Shop().setId(5L).setTypeId(2L).setStatus(1);
         when(shopMapper.selectById(5L)).thenReturn(existing);
 
@@ -110,6 +110,10 @@ class AdminShopAndVoucherServiceTest {
 
         verify(cacheClient).invalidate(RedisConstants.CACHE_SHOP_KEY + "5");
         verify(geoOps).remove(RedisConstants.SHOP_GEO_KEY + "2", "5");
+
+        service.updateShopStatus(5L, 1);
+        verify(bloomFilter).addShop(5L);
+        verify(geoIndexService).add(existing);
     }
 
     @Test
@@ -126,8 +130,7 @@ class AdminShopAndVoucherServiceTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
-    void closingSeckillUpdatesDatabaseAndSyncsExpiredWindowToRedis() {
+    void closingSeckillUpdatesDatabaseAndClearsRedisKeys() {
         Voucher voucher = new Voucher().setId(99L).setStatus(1);
         SeckillVoucher seckill = new SeckillVoucher()
                 .setVoucherId(99L)
@@ -141,7 +144,8 @@ class AdminShopAndVoucherServiceTest {
 
         verify(voucherMapper).updateById(any(Voucher.class));
         verify(seckillVoucherMapper).updateById(any(SeckillVoucher.class));
-        verify(values).set(RedisConstants.SECKILL_STOCK_KEY + "99", "20");
-        verify(hashes).putAll(eq(RedisConstants.SECKILL_WINDOW_KEY + "99"), any(Map.class));
+        verify(redis).delete(java.util.List.of(
+                RedisConstants.SECKILL_STOCK_KEY + "99",
+                RedisConstants.SECKILL_WINDOW_KEY + "99"));
     }
 }

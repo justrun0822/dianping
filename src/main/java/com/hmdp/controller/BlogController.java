@@ -12,6 +12,7 @@ import com.hmdp.service.IBlogService;
 import com.hmdp.utils.SystemConstants;
 import com.hmdp.utils.UserHolder;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
@@ -43,7 +44,7 @@ public class BlogController {
     }
 
     @GetMapping("/of/me")
-    public Result queryMyBlog(@RequestParam(value = "current", defaultValue = "1") @Min(1) Integer current) {
+    public Result queryMyBlog(@RequestParam(value = "current", defaultValue = "1") @Min(1) @Max(500) Integer current) {
         UserDTO user = UserHolder.getUser();
         Page<Blog> page = blogService.query()
                 .eq("user_id", user.getId()).page(new Page<>(current, SystemConstants.MAX_PAGE_SIZE));
@@ -52,7 +53,7 @@ public class BlogController {
     }
 
     @GetMapping("/hot")
-    public Result queryHotBlog(@RequestParam(value = "current", defaultValue = "1") @Min(1) Integer current) {
+    public Result queryHotBlog(@RequestParam(value = "current", defaultValue = "1") @Min(1) @Max(500) Integer current) {
         return blogService.queryHotBlog(current);
     }
 
@@ -60,7 +61,7 @@ public class BlogController {
     public Result queryHotRank(
             @RequestParam(value = "type", defaultValue = "day")
             @Pattern(regexp = "day|week|month", message = "type 仅支持 day、week 或 month") String type,
-            @RequestParam(value = "current", defaultValue = "1") @Min(1) Integer current) {
+            @RequestParam(value = "current", defaultValue = "1") @Min(1) @Max(500) Integer current) {
         return blogService.queryBlogHotRank(
                 blogHotRankService.rankKey(type, LocalDate.now()), current);
     }
@@ -78,13 +79,13 @@ public class BlogController {
     @GetMapping("/of/shop/{shopId}")
     public Result queryBlogOfShop(
             @PathVariable("shopId") @Positive Long shopId,
-            @RequestParam(value = "current", defaultValue = "1") @Min(1) Integer current) {
+            @RequestParam(value = "current", defaultValue = "1") @Min(1) @Max(500) Integer current) {
         return blogService.queryBlogOfShop(shopId, current);
     }
 
     @GetMapping("/of/user")
     public Result queryBlogByUserId(
-            @RequestParam(value = "current", defaultValue = "1") @Min(1) Integer current,
+            @RequestParam(value = "current", defaultValue = "1") @Min(1) @Max(500) Integer current,
             @RequestParam("id") Long id) {
         Page<Blog> page = blogService.query()
                 .eq("user_id", id)

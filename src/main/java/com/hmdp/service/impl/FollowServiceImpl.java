@@ -118,6 +118,7 @@ public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> impleme
         List<Follow> follows = query()
                 .eq("user_id", userId)
                 .orderByDesc("create_time", "id")
+                .last("limit 200")
                 .list();
         if (follows == null || follows.isEmpty()) {
             return Result.ok(Collections.emptyList());

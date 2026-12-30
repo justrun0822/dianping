@@ -80,6 +80,7 @@ class FollowServiceImplTest {
         QueryChainWrapper<Follow> queryChain = mock(QueryChainWrapper.class);
         when(queryChain.eq("user_id", 10L)).thenReturn(queryChain);
         when(queryChain.orderByDesc("create_time", "id")).thenReturn(queryChain);
+        when(queryChain.last("limit 200")).thenReturn(queryChain);
         Follow f1 = new Follow();
         f1.setUserId(10L);
         f1.setFollowUserId(2L);

@@ -150,6 +150,7 @@ public class AdminShopAndVoucherService {
             if (Integer.valueOf(0).equals(updated.getStatus())) {
                 removeFromGeo(previous);
             } else {
+                redisBloomFilter.addShop(updated.getId());
                 shopGeoIndexService.replace(previous, updated);
             }
         });
@@ -172,6 +173,7 @@ public class AdminShopAndVoucherService {
             if (status == 0) {
                 removeFromGeo(existing);
             } else {
+                redisBloomFilter.addShop(id);
                 shopGeoIndexService.add(existing);
             }
         });
@@ -328,6 +330,17 @@ public class AdminShopAndVoucherService {
         }
         int dbStatus = normalizeVoucherDbStatus(status);
         voucherMapper.updateById(new Voucher().setId(id).setStatus(dbStatus));
+        if (Integer.valueOf(1).equals(existing.getType())) {
+            if (dbStatus == 1) {
+                SeckillVoucher seckill = seckillVoucherMapper.selectById(id);
+                if (seckill != null && seckill.getStock() != null
+                        && seckill.getBeginTime() != null && seckill.getEndTime() != null) {
+                    syncSeckillRedisAfterCommit(id, seckill.getStock(), seckill.getBeginTime(), seckill.getEndTime());
+                }
+            } else {
+                clearSeckillRedisAfterCommit(id, false);
+            }
+        }
     }
 
     @Transactional
@@ -337,38 +350,52 @@ public class AdminShopAndVoucherService {
         }
         seckillVoucherMapper.deleteById(id);
         voucherMapper.deleteById(id);
-        afterCommit(() -> {
-            stringRedisTemplate.delete(List.of(
-                    RedisConstants.SECKILL_STOCK_KEY + id,
-                    RedisConstants.SECKILL_WINDOW_KEY + id));
-        });
+        clearSeckillRedisAfterCommit(id, true);
     }
 
     public PageResultDTO<AdminVoucherDTOs.SeckillView> pageSeckill(
             int current, int size, String keyword, Integer status) {
         int safeCurrent = Math.max(1, current);
         int safeSize = Math.min(100, Math.max(1, size));
+        LocalDateTime now = LocalDateTime.now();
 
-        List<SeckillVoucher> allSeckills = seckillVoucherMapper.selectList(
-                new QueryWrapper<SeckillVoucher>().orderByDesc("voucher_id"));
-        if (allSeckills.isEmpty()) {
-            return new PageResultDTO<>(Collections.emptyList(), 0L, safeCurrent, safeSize);
+        QueryWrapper<Voucher> query = new QueryWrapper<Voucher>().eq("type", 1);
+        query.exists("SELECT 1 FROM tb_seckill_voucher sv WHERE sv.voucher_id = tb_voucher.id");
+        if (StrUtil.isNotBlank(keyword)) {
+            String like = "%" + keyword.trim() + "%";
+            query.and(w -> w.like("title", keyword.trim())
+                    .or()
+                    .exists("SELECT 1 FROM tb_shop s WHERE s.id = tb_voucher.shop_id AND s.name LIKE {0}", like));
         }
-        Set<Long> voucherIds = allSeckills.stream()
-                .map(SeckillVoucher::getVoucherId).collect(Collectors.toSet());
-        Map<Long, Voucher> vouchersById = voucherMapper.selectByIds(voucherIds).stream()
-                .collect(Collectors.toMap(Voucher::getId, Function.identity()));
-        Set<Long> shopIds = vouchersById.values().stream()
-                .map(Voucher::getShopId).filter(Objects::nonNull).collect(Collectors.toSet());
+        if (status != null) {
+            if (status == 0) {
+                query.ne("status", 1);
+            } else if (status == 1) {
+                query.eq("status", 1)
+                        .exists("SELECT 1 FROM tb_seckill_voucher sv WHERE sv.voucher_id = tb_voucher.id AND (sv.end_time IS NULL OR sv.end_time >= {0})", now);
+            } else if (status == 2) {
+                query.eq("status", 1)
+                        .exists("SELECT 1 FROM tb_seckill_voucher sv WHERE sv.voucher_id = tb_voucher.id AND sv.end_time < {0}", now);
+            }
+        }
+        query.orderByDesc("id");
+
+        Page<Voucher> page = voucherMapper.selectPage(new Page<>(safeCurrent, safeSize), query);
+        List<Voucher> vouchers = page.getRecords();
+        if (vouchers == null || vouchers.isEmpty()) {
+            return new PageResultDTO<>(Collections.emptyList(), page.getTotal(), page.getCurrent(), page.getSize());
+        }
+
+        Set<Long> voucherIds = vouchers.stream().map(Voucher::getId).collect(Collectors.toSet());
+        Map<Long, SeckillVoucher> seckillsById = seckillVoucherMapper.selectByIds(voucherIds).stream()
+                .collect(Collectors.toMap(SeckillVoucher::getVoucherId, Function.identity()));
+        Set<Long> shopIds = vouchers.stream().map(Voucher::getShopId).filter(Objects::nonNull).collect(Collectors.toSet());
         Map<Long, String> shopNames = loadShopNames(shopIds);
 
-        LocalDateTime now = LocalDateTime.now();
-        List<AdminVoucherDTOs.SeckillView> filtered = allSeckills.stream()
-                .map(sv -> {
-                    Voucher v = vouchersById.get(sv.getVoucherId());
-                    if (v == null) {
-                        return null;
-                    }
+        List<AdminVoucherDTOs.SeckillView> records = vouchers.stream()
+                .filter(v -> seckillsById.containsKey(v.getId()))
+                .map(v -> {
+                    SeckillVoucher sv = seckillsById.get(v.getId());
                     int computedStatus = computeSeckillStatus(v, sv, now);
                     return new AdminVoucherDTOs.SeckillView()
                             .setVoucherId(sv.getVoucherId())
@@ -384,16 +411,8 @@ public class AdminShopAndVoucherService {
                             .setEndTime(sv.getEndTime())
                             .setStatus(computedStatus);
                 })
-                .filter(Objects::nonNull)
-                .filter(item -> StrUtil.isBlank(keyword)
-                        || item.getTitle().contains(keyword.trim())
-                        || item.getShopName().contains(keyword.trim()))
-                .filter(item -> status == null || status.equals(item.getStatus()))
                 .collect(Collectors.toList());
-
-        int from = Math.min((safeCurrent - 1) * safeSize, filtered.size());
-        int to = Math.min(from + safeSize, filtered.size());
-        return new PageResultDTO<>(filtered.subList(from, to), filtered.size(), safeCurrent, safeSize);
+        return new PageResultDTO<>(records, page.getTotal(), page.getCurrent(), page.getSize());
     }
 
     @Transactional
@@ -453,7 +472,11 @@ public class AdminShopAndVoucherService {
                 .setEndTime(endTime);
         seckillVoucherMapper.updateById(seckill);
 
-        syncSeckillRedisAfterCommit(voucherId, request.getStock(), beginTime, endTime);
+        if (dbStatus == 1) {
+            syncSeckillRedisAfterCommit(voucherId, request.getStock(), beginTime, endTime);
+        } else {
+            clearSeckillRedisAfterCommit(voucherId, false);
+        }
         return voucherId;
     }
 
@@ -470,11 +493,25 @@ public class AdminShopAndVoucherService {
             seckill.setEndTime(closedAt);
             seckillVoucherMapper.updateById(seckill);
         }
-        LocalDateTime begin = seckill.getBeginTime() == null ? closedAt.minusMinutes(1) : seckill.getBeginTime();
-        syncSeckillRedisAfterCommit(voucherId, seckill.getStock(), begin, seckill.getEndTime());
+        clearSeckillRedisAfterCommit(voucherId, false);
     }
 
     // -------------------- Helpers --------------------
+
+    private void clearSeckillRedisAfterCommit(Long voucherId, boolean removeOrderMap) {
+        afterCommit(() -> {
+            if (removeOrderMap) {
+                stringRedisTemplate.delete(List.of(
+                        RedisConstants.SECKILL_STOCK_KEY + voucherId,
+                        RedisConstants.SECKILL_WINDOW_KEY + voucherId,
+                        RedisConstants.SECKILL_ORDER_MAP_KEY + voucherId));
+            } else {
+                stringRedisTemplate.delete(List.of(
+                        RedisConstants.SECKILL_STOCK_KEY + voucherId,
+                        RedisConstants.SECKILL_WINDOW_KEY + voucherId));
+            }
+        });
+    }
 
     private void syncSeckillRedisAfterCommit(
             Long voucherId, Integer stock, LocalDateTime beginTime, LocalDateTime endTime) {
