@@ -12,19 +12,34 @@ export const useUserStore = defineStore('admin-user', () => {
 
   const applyAdminInfo = (info: AdminInfo) => {
     userInfo.value = info
-    permissionStore.permissions = info.permissions?.length ? info.permissions : ['*']
+    // Fail-closed: empty permissions must never fall back to wildcard super-admin.
+    permissionStore.permissions = Array.isArray(info.permissions) ? info.permissions : []
+  }
+
+  const clearLocalSession = () => {
+    token.value = ''
+    userInfo.value = null
+    permissionStore.permissions = []
+    removeToken()
   }
 
   const login = async (form: { username: string; password: string }) => {
     const issued = await adminLogin(form)
     token.value = issued
     setToken(issued)
-    const info = await getAdminInfo()
-    applyAdminInfo(info)
+    try {
+      const info = await getAdminInfo()
+      applyAdminInfo(info)
+    } catch (error) {
+      clearLocalSession()
+      throw error
+    }
   }
 
   const fetchUser = async () => {
-    if (!token.value) return
+    const current = getToken()
+    token.value = current
+    if (!current) return
     const info = await getAdminInfo()
     applyAdminInfo(info)
   }
@@ -35,11 +50,8 @@ export const useUserStore = defineStore('admin-user', () => {
     } catch {
       // Clear local session even if backend logout fails.
     }
-    token.value = ''
-    userInfo.value = null
-    permissionStore.permissions = []
-    removeToken()
+    clearLocalSession()
   }
 
-  return { token, userInfo, login, fetchUser, logout }
+  return { token, userInfo, login, fetchUser, logout, clearLocalSession }
 })

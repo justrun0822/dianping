@@ -60,12 +60,12 @@ onMounted(loadData)
     <SearchForm>
       <el-form-item label="关键词"><el-input v-model="query.keyword" clearable placeholder="订单号 / 用户" @keyup.enter="search" /></el-form-item>
       <el-form-item label="订单类型"><el-select v-model="query.type" clearable placeholder="全部" style="width:130px"><el-option label="普通券" :value="0" /><el-option label="秒杀券" :value="1" /></el-select></el-form-item>
-      <el-form-item label="状态"><el-select v-model="query.status" clearable placeholder="全部状态" style="width:130px"><el-option label="待支付" :value="1" /><el-option label="已支付" :value="2" /><el-option label="已核销" :value="3" /><el-option label="已取消" :value="4" /><el-option label="已退款" :value="5" /></el-select></el-form-item>
+      <el-form-item label="状态"><el-select v-model="query.status" clearable placeholder="全部状态" style="width:130px"><el-option label="待支付" :value="1" /><el-option label="已支付" :value="2" /><el-option label="已核销" :value="3" /><el-option label="已取消" :value="4" /><el-option label="退款中" :value="5" /><el-option label="已退款" :value="6" /></el-select></el-form-item>
       <el-form-item label="下单时间"><el-date-picker v-model="query.dates" type="daterange" value-format="YYYY-MM-DD" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" /></el-form-item>
       <el-form-item><el-button type="primary" icon="Search" @click="search">查询</el-button><el-button @click="reset">重置</el-button></el-form-item>
     </SearchForm>
     <el-card shadow="never">
-      <TableToolbar title="订单列表" />
+      <TableToolbar title="订单列表" @refresh="loadData" />
       <el-table v-loading="loading" :data="list" stripe>
         <el-table-column prop="id" label="订单号" min-width="170" />
         <el-table-column prop="userName" label="用户" width="110" />

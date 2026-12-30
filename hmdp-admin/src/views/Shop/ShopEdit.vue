@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getShop, saveShop } from '@/api/shop'
@@ -30,40 +30,69 @@ const form = reactive({
   status: 1,
 })
 
-onMounted(async () => {
+function resetForm() {
+  Object.assign(form, {
+    id: undefined,
+    name: '',
+    typeId: shopTypes.value[0]?.id || 1,
+    images: '',
+    area: '',
+    address: '',
+    phone: '',
+    avgPrice: 0,
+    score: 4.5,
+    openHours: '10:00-22:00',
+    x: 120.15,
+    y: 30.32,
+    description: '',
+    status: 1,
+  })
+}
+
+async function loadShop() {
   loading.value = true
   try {
-    shopTypes.value = await getShopTypeList()
-    if (shopTypes.value.length && !shopId.value) {
-      form.typeId = shopTypes.value[0].id
+    if (!shopTypes.value.length) {
+      shopTypes.value = await getShopTypeList()
     }
-    if (shopId.value) {
-      const existing = await getShop(shopId.value)
-      Object.assign(form, {
-        id: existing.id,
-        name: existing.name || '',
-        typeId: existing.typeId || 1,
-        images: existing.images || '',
-        area: existing.area || '',
-        address: existing.address || '',
-        phone: existing.phone || '',
-        avgPrice: existing.avgPrice || 0,
-        score: existing.score ?? 0,
-        openHours: existing.openHours || '',
-        x: existing.x ?? 120.15,
-        y: existing.y ?? 30.32,
-        description: existing.description || '',
-        status: existing.status ?? 1,
-      })
+    if (!shopId.value) {
+      resetForm()
+      return
     }
+    const existing = await getShop(shopId.value)
+    Object.assign(form, {
+      id: existing.id,
+      name: existing.name || '',
+      typeId: existing.typeId || 1,
+      images: existing.images || '',
+      area: existing.area || '',
+      address: existing.address || '',
+      phone: existing.phone || '',
+      avgPrice: existing.avgPrice || 0,
+      score: existing.score ?? 0,
+      openHours: existing.openHours || '',
+      x: existing.x ?? 120.15,
+      y: existing.y ?? 30.32,
+      description: existing.description || '',
+      status: existing.status ?? 1,
+    })
   } finally {
     loading.value = false
   }
-})
+}
+
+onMounted(loadShop)
+watch(shopId, loadShop)
 
 async function submit() {
   if (!form.name.trim() || !form.address.trim()) {
     return ElMessage.warning('请填写商户名称和地址')
+  }
+  if (form.x == null || form.y == null || Number.isNaN(form.x) || Number.isNaN(form.y)) {
+    return ElMessage.warning('请填写合法的经纬度坐标')
+  }
+  if (form.images.length > 1024) {
+    return ElMessage.warning('商户图片链接总长度不能超过 1024 字符')
   }
   submitting.value = true
   try {

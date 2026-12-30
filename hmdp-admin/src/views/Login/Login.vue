@@ -2,17 +2,19 @@
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
+import { resolveFirstAllowedPath } from '@/router'
+import { usePermissionStore } from '@/stores/permission'
 import { useUserStore } from '@/stores/user'
 
 const isDev = import.meta.env.DEV
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const permissionStore = usePermissionStore()
 const loading = ref(false)
 const form = reactive({
   username: isDev ? 'admin' : '',
   password: '',
-  remember: true,
 })
 
 async function submit() {
@@ -22,8 +24,19 @@ async function submit() {
   loading.value = true
   try {
     await userStore.login({ username: form.username.trim(), password: form.password })
+    const landing = resolveFirstAllowedPath((p) => permissionStore.can(p))
+    if (!landing) {
+      ElMessage.error('当前账号未分配任何页面权限，请联系超级管理员')
+      await userStore.logout()
+      return
+    }
     ElMessage.success('登录成功')
-    router.replace(String(route.query.redirect || '/dashboard'))
+    const redirect = typeof route.query.redirect === 'string' && route.query.redirect
+      ? route.query.redirect
+      : landing
+    await router.replace(redirect)
+  } catch {
+    // Error message is already surfaced by the API interceptor.
   } finally {
     loading.value = false
   }
@@ -55,9 +68,6 @@ async function submit() {
           <el-form-item>
             <el-input v-model="form.password" prefix-icon="Lock" type="password" show-password placeholder="登录密码" />
           </el-form-item>
-          <div class="login-options">
-            <el-checkbox v-model="form.remember">保持登录会话</el-checkbox>
-          </div>
           <el-button type="primary" class="login-button" :loading="loading" @click="submit">登录系统</el-button>
         </el-form>
         <div v-if="isDev" class="demo-tip">本地开发默认引导账号：admin / admin123（生产环境由环境变量注入）</div>

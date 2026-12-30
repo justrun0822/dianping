@@ -62,6 +62,7 @@ client.interceptors.response.use(
     const status = error.response?.status
     const errorCode = error.response?.data?.errorCode
     const message = error.response?.data?.errorMsg
+    const isLogoutRequest = Boolean(config?.url?.includes('/admin/logout'))
 
     if (
       status === 401
@@ -70,6 +71,7 @@ client.interceptors.response.use(
       && !config._authRetried
       && !config.url?.includes('/admin/refresh')
       && !config.url?.includes('/admin/login')
+      && !isLogoutRequest
     ) {
       config._authRetried = true
       try {
@@ -86,7 +88,7 @@ client.interceptors.response.use(
       }
     }
 
-    if (status === 401) {
+    if (status === 401 && !isLogoutRequest) {
       removeToken()
       redirectToLogin()
     } else if (status === 403) {

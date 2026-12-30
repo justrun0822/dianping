@@ -43,7 +43,11 @@ async function save() {
 }
 
 async function remove(row: ShopTypeItem) {
-  await ElMessageBox.confirm(`确认删除分类“${row.name}”吗？`, '删除确认', { type: 'warning' })
+  try {
+    await ElMessageBox.confirm(`确认删除分类“${row.name}”吗？`, '删除确认', { type: 'warning' })
+  } catch {
+    return
+  }
   await deleteShopType(row.id)
   ElMessage.success('删除成功')
   await loadData()
@@ -56,7 +60,7 @@ onMounted(loadData)
   <div>
     <h1 class="page-title">商户分类</h1>
     <el-card shadow="never">
-      <TableToolbar title="分类列表" add-text="新增分类" @add="edit()" />
+      <TableToolbar title="分类列表" add-text="新增分类" @add="edit()" @refresh="loadData" />
       <el-table v-loading="loading" :data="list" row-key="id">
         <el-table-column type="index" label="排序" width="80" />
         <el-table-column prop="name" label="分类名称" />

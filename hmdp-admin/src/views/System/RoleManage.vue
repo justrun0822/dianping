@@ -8,6 +8,7 @@ const list = ref<RoleItem[]>([])
 const loading = ref(false)
 const saving = ref(false)
 const visible = ref(false)
+const isEditingSuperAdmin = ref(false)
 const treeRef = ref<TreeInstance>()
 const form = reactive({
   id: undefined as number | undefined,
@@ -41,6 +42,7 @@ async function loadData() {
 }
 
 async function open(row?: RoleItem) {
+  isEditingSuperAdmin.value = Boolean(row?.id && row.code === 'SUPER_ADMIN')
   const checked = row?.permissions?.includes('*')
     ? allPermissionIds
     : (row?.permissions || ['dashboard'])
@@ -82,7 +84,7 @@ async function save() {
       code: form.code,
       description: form.description,
       status: form.status,
-      permissions: form.code === 'SUPER_ADMIN' ? ['*'] : checkedKeys,
+      permissions: isEditingSuperAdmin.value ? ['*'] : checkedKeys,
     })
     visible.value = false
     ElMessage.success('角色保存成功')
@@ -93,7 +95,11 @@ async function save() {
 }
 
 async function remove(row: RoleItem) {
-  await ElMessageBox.confirm(`确认删除角色“${row.name}”吗？`, '删除确认', { type: 'warning' })
+  try {
+    await ElMessageBox.confirm(`确认删除角色“${row.name}”吗？`, '删除确认', { type: 'warning' })
+  } catch {
+    return
+  }
   await deleteRole(row.id)
   ElMessage.success('删除成功')
   await loadData()
@@ -106,7 +112,7 @@ onMounted(loadData)
   <div>
     <h1 class="page-title">角色管理</h1>
     <el-card shadow="never">
-      <TableToolbar title="角色列表" add-text="新增角色" @add="open()" />
+      <TableToolbar title="角色列表" add-text="新增角色" @add="open()" @refresh="loadData" />
       <el-table v-loading="loading" :data="list">
         <el-table-column prop="name" label="角色名称" />
         <el-table-column prop="code" label="角色编码" />
@@ -124,7 +130,7 @@ onMounted(loadData)
     <el-dialog v-model="visible" :title="form.id ? '编辑角色' : '新增角色'" width="580px">
       <el-form label-width="90px">
         <el-form-item label="角色名称" required><el-input v-model="form.name" /></el-form-item>
-        <el-form-item label="角色编码" required><el-input v-model="form.code" :disabled="form.code === 'SUPER_ADMIN'" /></el-form-item>
+        <el-form-item label="角色编码" required><el-input v-model="form.code" :disabled="isEditingSuperAdmin" /></el-form-item>
         <el-form-item label="角色说明"><el-input v-model="form.description" type="textarea" /></el-form-item>
         <el-form-item label="功能权限">
           <el-tree
@@ -135,7 +141,7 @@ onMounted(loadData)
             default-expand-all
           />
         </el-form-item>
-        <el-form-item label="状态"><el-switch v-model="form.status" :active-value="1" :inactive-value="0" :disabled="form.code === 'SUPER_ADMIN'" /></el-form-item>
+        <el-form-item label="状态"><el-switch v-model="form.status" :active-value="1" :inactive-value="0" :disabled="isEditingSuperAdmin" /></el-form-item>
       </el-form>
       <template #footer><el-button @click="visible=false">取消</el-button><el-button type="primary" :loading="saving" @click="save">保存权限</el-button></template>
     </el-dialog>

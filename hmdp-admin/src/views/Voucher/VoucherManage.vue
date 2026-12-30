@@ -82,6 +82,7 @@ function open(row?: VoucherItem) {
 
 async function save() {
   if (!form.title.trim()) return ElMessage.warning('请输入优惠券标题')
+  if (form.payValue > form.actualValue) return ElMessage.warning('售价不能高于原价')
   saving.value = true
   try {
     await saveVoucher({ ...form })
@@ -101,7 +102,11 @@ async function toggleStatus(row: VoucherItem) {
 }
 
 async function remove(row: VoucherItem) {
-  await ElMessageBox.confirm(`确认删除优惠券“${row.title}”吗？`, '删除确认', { type: 'warning' })
+  try {
+    await ElMessageBox.confirm(`确认删除优惠券“${row.title}”吗？`, '删除确认', { type: 'warning' })
+  } catch {
+    return
+  }
   await deleteVoucher(row.id)
   ElMessage.success('删除成功')
   await loadData()
@@ -124,7 +129,7 @@ onMounted(async () => {
       <el-form-item><el-button type="primary" icon="Search" @click="search">查询</el-button></el-form-item>
     </SearchForm>
     <el-card shadow="never">
-      <TableToolbar title="优惠券列表" add-text="新增优惠券" @add="open()" />
+      <TableToolbar title="优惠券列表" add-text="新增优惠券" @add="open()" @refresh="loadData" />
       <el-table v-loading="loading" :data="list" stripe>
         <el-table-column prop="title" label="优惠券" min-width="170" />
         <el-table-column prop="shopName" label="适用商户" min-width="150" />
@@ -155,8 +160,8 @@ onMounted(async () => {
     <el-dialog v-model="visible" :title="form.id ? '编辑优惠券' : '新增优惠券'" width="620px">
       <el-form label-width="100px">
         <el-form-item label="适用商户" required><el-select v-model="form.shopId" style="width:100%"><el-option v-for="item in shops" :key="item.id" :label="item.name" :value="item.id" /></el-select></el-form-item>
-        <el-form-item label="券标题" required><el-input v-model="form.title" /></el-form-item>
-        <el-form-item label="副标题"><el-input v-model="form.subTitle" /></el-form-item>
+        <el-form-item label="券标题" required><el-input v-model="form.title" maxlength="255" /></el-form-item>
+        <el-form-item label="副标题"><el-input v-model="form.subTitle" maxlength="255" /></el-form-item>
         <el-form-item label="使用规则"><el-input v-model="form.rules" type="textarea" maxlength="1024" /></el-form-item>
         <el-row>
           <el-col :span="12"><el-form-item label="原价（分）"><el-input-number v-model="form.actualValue" :min="1" /></el-form-item></el-col>

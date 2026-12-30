@@ -41,14 +41,22 @@ function detail(row: BlogItem) {
 
 async function audit(row: BlogItem, status: number) {
   const text = status === 1 ? '通过' : '驳回'
-  await ElMessageBox.confirm(`确认${text}该篇探店笔记吗？`, '审核确认', { type: status === 1 ? 'success' : 'warning' })
+  try {
+    await ElMessageBox.confirm(`确认${text}该篇探店笔记吗？`, '审核确认', { type: status === 1 ? 'success' : 'warning' })
+  } catch {
+    return
+  }
   await updateBlogStatus(row.id, status)
   row.status = status
   ElMessage.success(`审核已${text}`)
 }
 
 async function remove(row: BlogItem) {
-  await ElMessageBox.confirm(`确认删除笔记“${row.title}”吗？`, '删除确认', { type: 'warning' })
+  try {
+    await ElMessageBox.confirm(`确认删除笔记“${row.title}”吗？`, '删除确认', { type: 'warning' })
+  } catch {
+    return
+  }
   await deleteBlog(row.id)
   ElMessage.success('删除成功')
   await loadData()
@@ -66,7 +74,7 @@ onMounted(loadData)
       <el-form-item><el-button type="primary" icon="Search" @click="search">查询</el-button></el-form-item>
     </SearchForm>
     <el-card shadow="never">
-      <TableToolbar title="笔记列表"><template #tip>共 {{ total }} 篇笔记</template></TableToolbar>
+      <TableToolbar title="笔记列表" @refresh="loadData"><template #tip>共 {{ total }} 篇笔记</template></TableToolbar>
       <el-table v-loading="loading" :data="list" stripe>
         <el-table-column label="内容" min-width="300">
           <template #default="{ row }">

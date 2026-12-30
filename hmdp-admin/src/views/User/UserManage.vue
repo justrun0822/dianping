@@ -49,14 +49,22 @@ async function showDetail(row: UserItem) {
 async function toggleStatus(row: UserItem) {
   const nextStatus = row.status ? 0 : 1
   const action = nextStatus ? '启用' : '禁用'
-  await ElMessageBox.confirm(`确认${action}用户“${row.nickName}”吗？`, '操作确认', { type: 'warning' })
+  try {
+    await ElMessageBox.confirm(`确认${action}用户“${row.nickName}”吗？`, '操作确认', { type: 'warning' })
+  } catch {
+    return
+  }
   await updateUserStatus(row.id, nextStatus)
   row.status = nextStatus
   ElMessage.success(`${action}成功`)
 }
 
 async function remove(row: UserItem) {
-  await ElMessageBox.confirm(`确认删除用户“${row.nickName}”吗？此操作不可恢复。`, '删除确认', { type: 'warning' })
+  try {
+    await ElMessageBox.confirm(`确认删除用户“${row.nickName}”吗？此操作不可恢复。`, '删除确认', { type: 'warning' })
+  } catch {
+    return
+  }
   await deleteUser(row.id)
   ElMessage.success('删除成功')
   loadData()
@@ -78,7 +86,7 @@ onMounted(loadData)
       <el-form-item><el-button type="primary" icon="Search" @click="search">查询</el-button><el-button @click="reset">重置</el-button></el-form-item>
     </SearchForm>
     <el-card class="content-card" shadow="never">
-      <TableToolbar title="用户列表"><template #tip>共 {{ total }} 位用户</template></TableToolbar>
+      <TableToolbar title="用户列表" @refresh="loadData"><template #tip>共 {{ total }} 位用户</template></TableToolbar>
       <el-table v-loading="loading" :data="users" stripe>
         <el-table-column prop="id" label="ID" width="80" />
         <el-table-column label="用户" min-width="190">

@@ -19,6 +19,8 @@ async function onFileChange(event: Event) {
   try {
     model.value = await uploadAdminImage(file)
     ElMessage.success('图片上传成功')
+  } catch {
+    // Error toast is already displayed by request interceptor.
   } finally {
     uploading.value = false
     target.value = ''

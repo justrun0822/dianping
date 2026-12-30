@@ -21,6 +21,7 @@ const trendRef = ref<HTMLElement>()
 const typeRef = ref<HTMLElement>()
 let trendChart: echarts.ECharts | undefined
 let typeChart: echarts.ECharts | undefined
+let unmounted = false
 
 const overview = ref<OverviewStats>({
   users: 0,
@@ -124,24 +125,35 @@ function resize() {
   typeChart?.resize()
 }
 
-onMounted(async () => {
-  const [ov, uTrend, oTrend, sTypes, ordersPage, shopsPage] = await Promise.all([
-    getOverview(),
-    getUserTrend(7),
-    getOrderTrend(7),
-    getShopTypeStats(),
-    getOrderPage({ current: 1, size: 5 }),
-    getShopPage({ current: 1, size: 5 }),
-  ])
-  overview.value = ov
-  recentOrders.value = ordersPage.records
-  topShops.value = shopsPage.records
-  await nextTick()
-  renderCharts(uTrend, oTrend, sTypes)
+async function loadDashboard() {
+  try {
+    const [ov, uTrend, oTrend, sTypes, ordersPage, shopsPage] = await Promise.all([
+      getOverview(),
+      getUserTrend(7),
+      getOrderTrend(7),
+      getShopTypeStats(),
+      getOrderPage({ current: 1, size: 5 }),
+      getShopPage({ current: 1, size: 5 }),
+    ])
+    if (unmounted) return
+    overview.value = ov
+    recentOrders.value = ordersPage.records
+    topShops.value = shopsPage.records
+    await nextTick()
+    if (unmounted) return
+    renderCharts(uTrend, oTrend, sTypes)
+  } catch {
+    // Error toast is handled by request interceptor.
+  }
+}
+
+onMounted(() => {
   window.addEventListener('resize', resize)
+  loadDashboard()
 })
 
 onBeforeUnmount(() => {
+  unmounted = true
   window.removeEventListener('resize', resize)
   trendChart?.dispose()
   typeChart?.dispose()
@@ -172,7 +184,7 @@ onBeforeUnmount(() => {
     </section>
     <section class="dashboard-grid">
       <el-card shadow="never">
-        <TableToolbar title="最新订单" />
+        <TableToolbar title="最新订单" @refresh="loadDashboard" />
         <el-table :data="recentOrders" size="large" empty-text="暂无订单记录">
           <el-table-column prop="id" label="订单号" min-width="160" />
           <el-table-column prop="userName" label="用户" width="110" />
@@ -184,7 +196,7 @@ onBeforeUnmount(() => {
         </el-table>
       </el-card>
       <el-card shadow="never">
-        <TableToolbar title="入驻商户" />
+        <TableToolbar title="入驻商户" @refresh="loadDashboard" />
         <el-table :data="topShops" size="large" empty-text="暂无商户数据">
           <el-table-column prop="name" label="商户" min-width="130" />
           <el-table-column prop="sold" label="销量" width="80" />

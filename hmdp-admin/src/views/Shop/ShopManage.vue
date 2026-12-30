@@ -53,7 +53,11 @@ async function toggleStatus(row: ShopItem) {
 }
 
 async function remove(row: ShopItem) {
-  await ElMessageBox.confirm(`确认删除商户“${row.name}”吗？`, '删除确认', { type: 'warning' })
+  try {
+    await ElMessageBox.confirm(`确认删除商户“${row.name}”吗？`, '删除确认', { type: 'warning' })
+  } catch {
+    return
+  }
   await deleteShop(row.id)
   ElMessage.success('删除成功')
   loadData()
@@ -75,7 +79,7 @@ onMounted(async () => {
       <el-form-item><el-button type="primary" icon="Search" @click="search">查询</el-button><el-button @click="reset">重置</el-button></el-form-item>
     </SearchForm>
     <el-card shadow="never">
-      <TableToolbar title="商户列表" add-text="新增商户" @add="router.push('/shop/edit')" />
+      <TableToolbar title="商户列表" add-text="新增商户" @add="router.push('/shop/edit')" @refresh="loadData" />
       <el-table v-loading="loading" :data="shops" stripe>
         <el-table-column label="商户信息" min-width="260">
           <template #default="{ row }">

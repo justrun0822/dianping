@@ -61,7 +61,7 @@ function open(row?: SeckillItem) {
           stock: row.stock,
           beginTime: row.beginTime,
           endTime: row.endTime,
-          status: row.status,
+          status: row.status === 0 ? 0 : 1,
         }
       : {
           voucherId: undefined,
@@ -82,11 +82,19 @@ async function save() {
   if (!form.title.trim() || !form.beginTime || !form.endTime) {
     return ElMessage.warning('请完整填写活动名称和起止时间')
   }
+  if (Date.parse(form.endTime.replace(' ', 'T')) <= Date.parse(form.beginTime.replace(' ', 'T'))) {
+    return ElMessage.warning('结束时间必须晚于开始时间')
+  }
+  if (form.payValue > form.actualValue) {
+    return ElMessage.warning('秒杀价不能高于原价')
+  }
   saving.value = true
   try {
     await saveSeckill({ ...form })
     visible.value = false
-    ElMessage.success('秒杀活动保存成功，Redis 库存与时间窗口已同步')
+    ElMessage.success(form.status === 1
+      ? '秒杀活动保存成功，Redis 库存与时间窗口已同步'
+      : '秒杀活动已保存为关闭状态')
     await loadData()
   } finally {
     saving.value = false
@@ -94,7 +102,11 @@ async function save() {
 }
 
 async function endActivity(row: SeckillItem) {
-  await ElMessageBox.confirm(`确认立即结束秒杀活动“${row.title}”吗？`, '操作确认', { type: 'warning' })
+  try {
+    await ElMessageBox.confirm(`确认立即结束秒杀活动“${row.title}”吗？`, '操作确认', { type: 'warning' })
+  } catch {
+    return
+  }
   await closeSeckill(row.voucherId)
   ElMessage.success('秒杀活动已结束')
   await loadData()
@@ -116,7 +128,7 @@ onMounted(async () => {
       <el-form-item><el-button type="primary" icon="Search" @click="search">查询</el-button></el-form-item>
     </SearchForm>
     <el-card shadow="never">
-      <TableToolbar title="秒杀活动" add-text="创建秒杀" @add="open()" />
+      <TableToolbar title="秒杀活动" add-text="创建秒杀" @add="open()" @refresh="loadData" />
       <el-table v-loading="loading" :data="list">
         <el-table-column prop="voucherId" label="券ID" width="90" />
         <el-table-column prop="title" label="活动名称" min-width="180" />
@@ -145,7 +157,7 @@ onMounted(async () => {
     </el-card>
     <el-dialog v-model="visible" :title="form.voucherId ? '编辑秒杀活动' : '创建秒杀活动'" width="600px">
       <el-form label-width="100px">
-        <el-form-item label="活动名称" required><el-input v-model="form.title" /></el-form-item>
+        <el-form-item label="活动名称" required><el-input v-model="form.title" maxlength="255" /></el-form-item>
         <el-form-item label="适用商户" required><el-select v-model="form.shopId" style="width:100%"><el-option v-for="item in shops" :key="item.id" :label="item.name" :value="item.id" /></el-select></el-form-item>
         <el-row>
           <el-col :span="12"><el-form-item label="原价（分）"><el-input-number v-model="form.actualValue" :min="1" /></el-form-item></el-col>
@@ -154,6 +166,7 @@ onMounted(async () => {
         <el-form-item label="秒杀库存" required><el-input-number v-model="form.stock" :min="0" /></el-form-item>
         <el-form-item label="开始时间" required><el-date-picker v-model="form.beginTime" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" style="width:100%" /></el-form-item>
         <el-form-item label="结束时间" required><el-date-picker v-model="form.endTime" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" style="width:100%" /></el-form-item>
+        <el-form-item label="活动状态"><el-switch v-model="form.status" :active-value="1" :inactive-value="0" active-text="启用" inactive-text="关闭" /></el-form-item>
       </el-form>
       <template #footer><el-button @click="visible=false">取消</el-button><el-button type="primary" :loading="saving" @click="save">保存活动</el-button></template>
     </el-dialog>
