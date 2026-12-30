@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { showSuccessToast } from 'vant'
+import { showFailToast, showLoadingToast, showSuccessToast, showToast } from 'vant'
 import VoucherCard from '@/components/VoucherCard.vue'
 import EmptyView from '@/components/EmptyView.vue'
-import { getShopVouchers, seckillVoucher } from '@/api/voucher'
+import { getShopVouchers, pollVoucherOrderStatus, seckillVoucher } from '@/api/voucher'
 import { mockVouchers } from '@/mock/data'
 import type { Voucher } from '@/types'
 import { mockEnabled } from '@/config/runtime'
@@ -14,6 +14,16 @@ const router = useRouter()
 const shopId = Number(route.params.shopId || 1)
 const vouchers = ref<Voucher[]>([])
 const buying = ref<number>()
+
+const countdownMillis = computed(() => {
+  const now = Date.now()
+  const activeEnds = vouchers.value
+    .filter((v) => v.endTime)
+    .map((v) => Date.parse(v.endTime!))
+    .filter((ts) => Number.isFinite(ts) && ts > now)
+  if (!activeEnds.length) return 0
+  return Math.min(...activeEnds) - now
+})
 
 onMounted(async () => {
   try {
@@ -27,7 +37,28 @@ const buy = async (voucher: Voucher) => {
   buying.value = voucher.id
   try {
     const orderId = await seckillVoucher(voucher.id)
-    showSuccessToast(`已抢到，订单号 ${orderId}`)
+    const toast = showLoadingToast({
+      message: `已受理(${orderId})，确认订单中...`,
+      forbidClick: true,
+      duration: 0,
+    })
+    try {
+      const outcome = await pollVoucherOrderStatus(orderId)
+      toast.close()
+      if (outcome.status === 'SUCCEEDED') {
+        if (typeof voucher.stock === 'number' && voucher.stock > 0) {
+          voucher.stock -= 1
+        }
+        showSuccessToast(`抢购成功，订单号 ${orderId}`)
+      } else if (outcome.status === 'FAILED') {
+        showFailToast('下单失败，名额已释放，请重试')
+      } else {
+        showToast(`订单 ${orderId} 正在处理中，请稍后刷新查看`)
+      }
+    } catch {
+      toast.close()
+      showToast(`订单 ${orderId} 已提交，请稍后查询结果`)
+    }
   } finally {
     buying.value = undefined
   }
@@ -41,11 +72,11 @@ const buy = async (voucher: Voucher) => {
       <span>FLASH SALE</span>
       <h1>好券限时抢</h1>
       <p>本地人气商户 · 每日精选优惠</p>
-      <div class="countdown">
-        <small>距本场结束</small>
-        <van-count-down :time="8 * 60 * 60 * 1000">
+      <div v-if="countdownMillis > 0" class="countdown">
+        <small>距最近一场结束</small>
+        <van-count-down :time="countdownMillis">
           <template #default="timeData">
-            <b>{{ String(timeData.hours).padStart(2, '0') }}</b> :
+            <b>{{ String(timeData.days * 24 + timeData.hours).padStart(2, '0') }}</b> :
             <b>{{ String(timeData.minutes).padStart(2, '0') }}</b> :
             <b>{{ String(timeData.seconds).padStart(2, '0') }}</b>
           </template>
@@ -63,7 +94,7 @@ const buy = async (voucher: Voucher) => {
       />
       <div class="rules">
         <h3>抢购须知</h3>
-        <p>1. 抢购成功后订单会异步创建，请勿重复提交。</p>
+        <p>1. 抢购成功后订单会异步创建，系统会自动确认最终下单状态。</p>
         <p>2. 优惠券使用规则以商户详情为准，过期不退。</p>
         <p>3. 同一用户对同一秒杀券限购一张。</p>
       </div>
@@ -129,8 +160,9 @@ const buy = async (voucher: Voucher) => {
 
     b {
       display: inline-grid;
-      width: 29px;
+      min-width: 29px;
       height: 29px;
+      padding: 0 4px;
       place-items: center;
       color: #ef3924;
       background: #fff;

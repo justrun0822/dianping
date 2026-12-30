@@ -1,22 +1,45 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { showSuccessToast } from 'vant'
-import { getBlogDetail, getBlogLikes, toggleBlogLike } from '@/api/blog'
+import { showFailToast, showSuccessToast } from 'vant'
+import {
+  createBlogComment,
+  getBlogComments,
+  getBlogDetail,
+  getBlogLikes,
+  toggleBlogLike,
+} from '@/api/blog'
 import { getFollowStatus, toggleFollow } from '@/api/follow'
 import { mockBlogs } from '@/mock/data'
-import type { Blog, UserInfo } from '@/types'
+import { useUserStore } from '@/stores/user'
+import type { Blog, BlogComment, UserInfo } from '@/types'
+import { hasToken } from '@/utils/auth'
 import { formatDate, splitImages } from '@/utils/format'
 import { mockEnabled } from '@/config/runtime'
 
 const route = useRoute()
 const router = useRouter()
+const userStore = useUserStore()
 const id = Number(route.params.id)
 const mockBlog = mockBlogs.find((item) => item.id === id) || mockBlogs[0]
 const blog = ref<Blog | null>(mockEnabled ? mockBlog : null)
 const likedUsers = ref<UserInfo[]>([])
+const comments = ref<BlogComment[]>([])
+const commentText = ref('')
+const submittingComment = ref(false)
 const following = ref(false)
 const images = computed(() => blog.value ? splitImages(blog.value.images) : [])
+const isAuthor = computed(() =>
+  Boolean(blog.value && userStore.user && blog.value.userId === userStore.user.id),
+)
+
+const loadComments = async () => {
+  try {
+    comments.value = await getBlogComments(id, 1)
+  } catch {
+    comments.value = []
+  }
+}
 
 onMounted(async () => {
   try {
@@ -25,18 +48,33 @@ onMounted(async () => {
   try {
     likedUsers.value = await getBlogLikes(id)
   } catch {}
-  try {
-    if (blog.value) following.value = await getFollowStatus(blog.value.userId)
-  } catch {}
+  await loadComments()
+  if (hasToken() && blog.value) {
+    if (!userStore.user) {
+      try {
+        await userStore.fetchUser()
+      } catch {}
+    }
+    if (!isAuthor.value) {
+      try {
+        following.value = await getFollowStatus(blog.value.userId)
+      } catch {}
+    }
+  }
 })
 
 const like = async () => {
   if (!blog.value) return
+  if (!hasToken()) {
+    router.push({ path: '/login', query: { redirect: route.fullPath } })
+    return
+  }
   const old = Boolean(blog.value.isLike)
   blog.value.isLike = !old
   blog.value.liked += old ? -1 : 1
   try {
     await toggleBlogLike(id)
+    likedUsers.value = await getBlogLikes(id)
   } catch {
     blog.value.isLike = old
     blog.value.liked += old ? 1 : -1
@@ -45,6 +83,10 @@ const like = async () => {
 
 const follow = async () => {
   if (!blog.value) return
+  if (!hasToken()) {
+    router.push({ path: '/login', query: { redirect: route.fullPath } })
+    return
+  }
   const next = !following.value
   try {
     await toggleFollow(blog.value.userId, next)
@@ -53,6 +95,31 @@ const follow = async () => {
   }
   following.value = next
   showSuccessToast(next ? '关注成功' : '已取消关注')
+}
+
+const submitComment = async () => {
+  if (!blog.value) return
+  if (!hasToken()) {
+    router.push({ path: '/login', query: { redirect: route.fullPath } })
+    return
+  }
+  const trimmed = commentText.value.trim()
+  if (!trimmed) {
+    showFailToast('请输入评论内容')
+    return
+  }
+  submittingComment.value = true
+  try {
+    await createBlogComment({ blogId: id, content: trimmed })
+    commentText.value = ''
+    blog.value.comments = (blog.value.comments || 0) + 1
+    showSuccessToast('评论发布成功')
+    await loadComments()
+  } catch {
+    // Error toast is already handled by request client.
+  } finally {
+    submittingComment.value = false
+  }
 }
 </script>
 
@@ -67,6 +134,7 @@ const follow = async () => {
           <span>{{ formatDate(blog.createTime) }}发布</span>
         </div>
         <van-button
+          v-if="!isAuthor"
           round
           size="small"
           :type="following ? 'default' : 'primary'"
@@ -116,17 +184,18 @@ const follow = async () => {
 
       <section class="comment-section">
         <div class="section-heading">
-          <h2>热门评论</h2>
-          <span>{{ blog.comments || 0 }} 条评论</span>
+          <h2>全部评论</h2>
+          <span>{{ blog.comments || comments.length }} 条评论</span>
         </div>
-        <div class="comment-card" v-for="comment in [
-          { name: '小橙子', content: '这家店我也去过，环境真的很舒服。' },
-          { name: '周末来吃饭', content: '收藏了，下次带朋友去。' },
-        ]" :key="comment.name">
-          <van-image round width="34" height="34" fit="cover" :src="blog.icon" />
+        <div v-if="!comments.length" class="empty-comments">
+          还没有评论，快来发表第一条真实体验吧
+        </div>
+        <div class="comment-card" v-for="comment in comments" :key="comment.id">
+          <van-image round width="34" height="34" fit="cover" :src="comment.icon || blog.icon" />
           <div>
-            <strong>{{ comment.name }}</strong>
+            <strong>{{ comment.nickName || '探店用户' }}</strong>
             <p>{{ comment.content }}</p>
+            <small v-if="comment.createTime">{{ formatDate(comment.createTime) }}</small>
           </div>
         </div>
       </section>
@@ -147,13 +216,29 @@ const follow = async () => {
       </section>
 
       <footer class="detail-actions">
-        <div class="fake-input">说点什么吧...</div>
+        <input
+          v-model="commentText"
+          class="comment-input"
+          type="text"
+          maxlength="255"
+          placeholder="说点什么吧..."
+          @keyup.enter="submitComment"
+        />
+        <van-button
+          v-if="commentText.trim()"
+          round
+          size="small"
+          type="primary"
+          :loading="submittingComment"
+          @click="submitComment"
+        >
+          发送
+        </van-button>
         <button :class="{ active: blog.isLike }" @click="like">
           <van-icon :name="blog.isLike ? 'good-job' : 'good-job-o'" />
           {{ blog.liked }}
         </button>
-        <button><van-icon name="chat-o" /> {{ blog.comments || 0 }}</button>
-        <button><van-icon name="share-o" /></button>
+        <button type="button"><van-icon name="chat-o" /> {{ blog.comments || comments.length }}</button>
       </footer>
     </template>
   </div>
@@ -247,6 +332,13 @@ const follow = async () => {
     }
   }
 
+  .empty-comments {
+    padding: 16px 0;
+    color: #999;
+    font-size: 13px;
+    text-align: center;
+  }
+
   .comment-card {
     display: flex;
     gap: 10px;
@@ -264,6 +356,13 @@ const follow = async () => {
       color: #666;
       font-size: 13px;
       line-height: 1.6;
+    }
+
+    small {
+      display: block;
+      margin-top: 4px;
+      color: #aaa;
+      font-size: 11px;
     }
   }
 
@@ -295,22 +394,25 @@ const follow = async () => {
     display: flex;
     width: min(100%, 414px);
     align-items: center;
-    gap: 13px;
+    gap: 12px;
     padding: 11px 14px calc(11px + env(safe-area-inset-bottom));
     background: #fff;
     box-shadow: 0 -8px 24px rgb(0 0 0 / 6%);
     transform: translateX(-50%);
 
-    .fake-input {
+    .comment-input {
       flex: 1;
-      padding: 10px 13px;
-      color: #aaa;
-      font-size: 12px;
+      min-width: 0;
+      padding: 9px 13px;
+      color: #333;
+      font-size: 13px;
       background: #f5f5f5;
+      border: 0;
       border-radius: 20px;
+      outline: none;
     }
 
-    button {
+    button:not(.van-button) {
       display: flex;
       align-items: center;
       gap: 3px;

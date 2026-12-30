@@ -9,3 +9,6 @@ export const getFollowStatus = (id: number) =>
 
 export const getCommonFollows = (id: number) =>
   request<UserInfo[]>({ url: `/follow/common/${id}` })
+
+export const getMyFollows = () =>
+  request<UserInfo[]>({ url: '/follow/list' })

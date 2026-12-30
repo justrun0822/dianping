@@ -73,6 +73,18 @@ export interface Voucher {
   endTime?: string
 }
 
+export interface VoucherOrderStatus {
+  orderId: number
+  status: 'PENDING' | 'SUCCEEDED' | 'FAILED'
+}
+
+export interface UploadAsset {
+  id: number
+  url: string
+  contentType: string
+  size: number
+}
+
 export interface Blog {
   id: number
   shopId?: number
@@ -90,12 +102,33 @@ export interface Blog {
   createTime?: string
 }
 
+export interface BlogComment {
+  id: number
+  userId: number
+  nickName: string
+  icon?: string
+  blogId: number
+  parentId?: number
+  answerId?: number
+  content: string
+  liked?: number
+  createTime?: string
+}
+
 export type BlogHotRankType = 'day' | 'week' | 'month'
 
 export interface ScrollResult<T> {
   list: T[]
   minTime: number
   offset: number
+}
+
+export interface UserStats {
+  followingCount: number
+  fansCount: number
+  likedTotal: number
+  monthSignCount: number
+  monthPoints: number
 }
 
 export interface FollowUser extends UserInfo {

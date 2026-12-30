@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ShopCard from '@/components/ShopCard.vue'
 import EmptyView from '@/components/EmptyView.vue'
-import { getShopsByType } from '@/api/shop'
+import { getShopsByType, searchShopsByName } from '@/api/shop'
 import { mockShops } from '@/mock/data'
 import type { Shop } from '@/types'
 import { mockEnabled } from '@/config/runtime'
@@ -15,14 +15,19 @@ const current = ref(1)
 const loading = ref(false)
 const finished = ref(false)
 const refreshing = ref(false)
-const typeId = Number(route.query.typeId || 1)
-const title = String(route.query.title || '附近好店')
+const keyword = computed(() => String(route.query.keyword || '').trim())
+const typeId = computed(() => Number(route.query.typeId || 1))
+const title = computed(() =>
+  keyword.value ? `搜索：${keyword.value}` : String(route.query.title || '附近好店'),
+)
 
 const load = async () => {
   try {
-    const data = await getShopsByType(typeId, current.value)
+    const data = keyword.value
+      ? await searchShopsByName(keyword.value, current.value)
+      : await getShopsByType(typeId.value, current.value)
     shops.value.push(...data)
-    finished.value = data.length < 5
+    finished.value = data.length < (keyword.value ? 10 : 5)
   } catch {
     if (mockEnabled && current.value === 1) shops.value = mockShops
     finished.value = true

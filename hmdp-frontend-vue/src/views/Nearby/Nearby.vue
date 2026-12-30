@@ -1,28 +1,32 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { showToast } from 'vant'
 import BottomTabbar from '@/components/BottomTabbar.vue'
 import ShopCard from '@/components/ShopCard.vue'
-import { getShopsByType } from '@/api/shop'
-import { mockShops } from '@/mock/data'
-import type { Shop } from '@/types'
+import EmptyView from '@/components/EmptyView.vue'
+import { getShopTypes, getShopsByType } from '@/api/shop'
+import { mockShops, mockShopTypes } from '@/mock/data'
+import type { Shop, ShopType } from '@/types'
 import { useAppStore } from '@/stores/app'
 import { mockEnabled } from '@/config/runtime'
 
 const router = useRouter()
 const appStore = useAppStore()
-const shops = ref<Shop[]>(mockEnabled ? mockShops : [])
+const shopTypes = ref<ShopType[]>([])
+const activeTypeId = ref<number>(1)
+const shops = ref<Shop[]>([])
 const locating = ref(false)
 const radius = ref(5)
 
 const loadNearby = async () => {
   try {
     shops.value = await getShopsByType(
-      1,
+      activeTypeId.value,
       1,
       appStore.location.x,
       appStore.location.y,
+      radius.value * 1000,
     )
   } catch {
     shops.value = mockEnabled ? mockShops : []
@@ -49,7 +53,19 @@ const locate = () => {
   )
 }
 
-onMounted(loadNearby)
+watch([radius, activeTypeId], loadNearby)
+
+onMounted(async () => {
+  try {
+    shopTypes.value = await getShopTypes()
+    if (shopTypes.value.length && !shopTypes.value.some((item) => item.id === activeTypeId.value)) {
+      activeTypeId.value = shopTypes.value[0].id
+    }
+  } catch {
+    shopTypes.value = mockEnabled ? mockShopTypes : []
+  }
+  await loadNearby()
+})
 </script>
 
 <template>
@@ -58,7 +74,7 @@ onMounted(loadNearby)
       <div>
         <small>AROUND YOU</small>
         <h1>附近好去处</h1>
-        <p><van-icon name="location" /> {{ appStore.city }} · 当前定位附近</p>
+        <p><van-icon name="location" /> {{ appStore.city }} · 当前定位附近 {{ radius }}km</p>
       </div>
       <van-button round size="small" :loading="locating" icon="aim" @click="locate">
         重新定位
@@ -71,6 +87,17 @@ onMounted(loadNearby)
       <span>你在这里</span>
       <i class="point p1" /><i class="point p2" /><i class="point p3" />
     </section>
+
+    <div v-if="shopTypes.length" class="type-row">
+      <button
+        v-for="item in shopTypes.slice(0, 6)"
+        :key="item.id"
+        :class="{ active: activeTypeId === item.id }"
+        @click="activeTypeId = item.id"
+      >
+        {{ item.name }}
+      </button>
+    </div>
 
     <div class="radius-row">
       <span>搜索范围</span>
@@ -86,6 +113,7 @@ onMounted(loadNearby)
         :shop="shop"
         @click="router.push(`/shop/${shop.id}`)"
       />
+      <EmptyView v-if="!shops.length" :text="`${radius}km 内暂无该分类商户`" />
     </div>
     <BottomTabbar />
   </div>
@@ -182,6 +210,29 @@ onMounted(loadNearby)
   .p1 { top: 35px; left: 70px; }
   .p2 { right: 65px; bottom: 42px; }
   .p3 { bottom: 30px; left: 110px; }
+
+  .type-row {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding: 12px 16px 0;
+
+    button {
+      flex-shrink: 0;
+      padding: 6px 12px;
+      color: #666;
+      font-size: 12px;
+      background: #fff;
+      border: 0;
+      border-radius: 999px;
+
+      &.active {
+        color: #ff5a36;
+        background: #fff0eb;
+        font-weight: 600;
+      }
+    }
+  }
 
   .radius-row {
     display: flex;

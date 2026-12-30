@@ -1,15 +1,66 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { showSuccessToast } from 'vant'
-import { toggleFollow } from '@/api/follow'
+import BlogCard from '@/components/BlogCard.vue'
+import EmptyView from '@/components/EmptyView.vue'
+import { getFollowBlogs } from '@/api/blog'
+import { getMyFollows, toggleFollow } from '@/api/follow'
 import { mockFollowUsers } from '@/mock/data'
-import type { FollowUser } from '@/types'
+import type { Blog, FollowUser } from '@/types'
 import { mockEnabled } from '@/config/runtime'
 
 const router = useRouter()
-const users = ref<FollowUser[]>(mockEnabled ? structuredClone(mockFollowUsers) : [])
+const users = ref<FollowUser[]>([])
+const feedBlogs = ref<Blog[]>([])
+const feedMinTime = ref<number>(Date.now())
+const feedOffset = ref<number>(0)
+const feedFinished = ref(false)
+const loadingFeed = ref(false)
+const loadingUsers = ref(false)
 const active = ref(0)
+
+const loadFollows = async () => {
+  loadingUsers.value = true
+  try {
+    const list = await getMyFollows()
+    users.value = list.map((item) => ({ ...item, isFollow: true }))
+  } catch {
+    users.value = mockEnabled ? structuredClone(mockFollowUsers) : []
+  } finally {
+    loadingUsers.value = false
+  }
+}
+
+const loadFeed = async (reset = false) => {
+  if (loadingFeed.value) return
+  if (reset) {
+    feedBlogs.value = []
+    feedMinTime.value = Date.now()
+    feedOffset.value = 0
+    feedFinished.value = false
+  }
+  if (feedFinished.value) return
+  loadingFeed.value = true
+  try {
+    const result = await getFollowBlogs(feedMinTime.value, feedOffset.value)
+    const items = result?.list || []
+    if (!items.length) {
+      feedFinished.value = true
+      return
+    }
+    feedBlogs.value.push(...items)
+    feedMinTime.value = result.minTime
+    feedOffset.value = result.offset
+    if (items.length < 2) {
+      feedFinished.value = true
+    }
+  } catch {
+    feedFinished.value = true
+  } finally {
+    loadingFeed.value = false
+  }
+}
 
 const changeFollow = async (user: FollowUser) => {
   const next = !user.isFollow
@@ -21,6 +72,16 @@ const changeFollow = async (user: FollowUser) => {
   user.isFollow = next
   showSuccessToast(next ? '关注成功' : '已取消关注')
 }
+
+watch(active, (tab) => {
+  if (tab === 0) {
+    loadFollows()
+  } else {
+    loadFeed(true)
+  }
+})
+
+onMounted(loadFollows)
 </script>
 
 <template>
@@ -28,16 +89,14 @@ const changeFollow = async (user: FollowUser) => {
     <van-nav-bar title="我的关注" left-arrow fixed placeholder @click-left="router.back()" />
     <van-tabs v-model:active="active">
       <van-tab title="正在关注" />
-      <van-tab title="共同关注" />
-      <van-tab title="推荐达人" />
+      <van-tab title="关注动态" />
     </van-tabs>
 
-    <div class="follow-list">
+    <div v-if="active === 0" class="follow-list">
       <article v-for="user in users" :key="user.id" class="follow-card">
         <van-image round width="56" height="56" fit="cover" :src="user.icon" />
         <div class="user-info">
           <strong>{{ user.nickName }}</strong>
-          <p>{{ user.noteCount }} 篇探店笔记 · {{ user.commonCount }} 个共同关注</p>
           <span>热爱城市漫游与新店发现</span>
         </div>
         <van-button
@@ -49,16 +108,46 @@ const changeFollow = async (user: FollowUser) => {
           {{ user.isFollow ? '已关注' : '+ 关注' }}
         </van-button>
       </article>
+      <EmptyView v-if="!loadingUsers && !users.length" text="你还没有关注任何人" />
+    </div>
+
+    <div v-else class="feed-list">
+      <van-list
+        v-model:loading="loadingFeed"
+        :finished="feedFinished"
+        finished-text="没有更多关注动态了"
+        @load="loadFeed(false)"
+      >
+        <div v-if="feedBlogs.length" class="feed-grid">
+          <BlogCard
+            v-for="blog in feedBlogs"
+            :key="blog.id"
+            :blog="blog"
+            @click="router.push(`/blog/${blog.id}`)"
+          />
+        </div>
+        <EmptyView v-else-if="feedFinished" text="关注的作者暂未发布新动态" />
+      </van-list>
     </div>
   </div>
 </template>
 
 <style scoped lang="scss">
 .follow-page {
+  .follow-list,
+  .feed-list {
+    padding: 12px;
+  }
+
   .follow-list {
     display: grid;
     gap: 10px;
-    padding: 12px;
+  }
+
+  .feed-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 11px;
   }
 
   .follow-card {
@@ -75,21 +164,18 @@ const changeFollow = async (user: FollowUser) => {
     flex: 1;
 
     strong {
+      display: block;
       font-size: 15px;
     }
 
-    p,
     span {
+      display: block;
       overflow: hidden;
-      margin: 5px 0;
-      color: #888;
-      font-size: 11px;
+      margin-top: 6px;
+      color: #aaa;
+      font-size: 12px;
       text-overflow: ellipsis;
       white-space: nowrap;
-    }
-
-    span {
-      color: #aaa;
     }
   }
 }

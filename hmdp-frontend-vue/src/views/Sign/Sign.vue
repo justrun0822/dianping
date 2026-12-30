@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import BottomTabbar from '@/components/BottomTabbar.vue'
-import { getSignCount, signToday } from '@/api/user'
 import { showSuccessToast } from 'vant'
+import BottomTabbar from '@/components/BottomTabbar.vue'
+import { getSignCount, getSignMonthDays, signToday } from '@/api/user'
 
 const now = new Date()
 const year = now.getFullYear()
@@ -10,8 +10,8 @@ const month = now.getMonth()
 const today = now.getDate()
 const days = new Date(year, month + 1, 0).getDate()
 const startWeek = new Date(year, month, 1).getDay()
-const signed = ref<number[]>([1, 2, 3, 5, 6, 7, 8, today - 1].filter((item) => item > 0))
-const continuous = ref(3)
+const signed = ref<number[]>([])
+const continuous = ref(0)
 const signing = ref(false)
 const isSigned = computed(() => signed.value.includes(today))
 const calendar = computed(() => [
@@ -19,22 +19,40 @@ const calendar = computed(() => [
   ...Array.from({ length: days }, (_, index) => index + 1),
 ])
 
-onMounted(async () => {
-  try {
-    continuous.value = await getSignCount()
-  } catch {}
-})
+const loadSignStatus = async () => {
+  const [countResult, monthResult] = await Promise.allSettled([
+    getSignCount(),
+    getSignMonthDays(),
+  ])
+  if (countResult.status === 'fulfilled') {
+    continuous.value = countResult.value
+  }
+  if (monthResult.status === 'fulfilled') {
+    signed.value = monthResult.value
+  }
+}
+
+onMounted(loadSignStatus)
 
 const sign = async () => {
-  if (isSigned.value) return
+  if (isSigned.value || signing.value) return
   signing.value = true
   try {
     await signToday()
-  } catch {}
-  signed.value.push(today)
-  continuous.value++
-  signing.value = false
-  showSuccessToast('签到成功，积分 +5')
+    if (!signed.value.includes(today)) {
+      signed.value = [...signed.value, today].sort((a, b) => a - b)
+    }
+    try {
+      continuous.value = await getSignCount()
+    } catch {
+      continuous.value += 1
+    }
+    showSuccessToast('签到成功，积分 +5')
+  } catch {
+    // Error toast is already handled by the request client; do not fake success.
+  } finally {
+    signing.value = false
+  }
 }
 </script>
 

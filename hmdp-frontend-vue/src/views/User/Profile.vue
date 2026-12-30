@@ -1,16 +1,30 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { showToast } from 'vant'
 import BottomTabbar from '@/components/BottomTabbar.vue'
+import { getUserStats } from '@/api/user'
 import { useUserStore } from '@/stores/user'
+import type { UserStats } from '@/types'
 
 const router = useRouter()
 const userStore = useUserStore()
+const stats = ref<UserStats>({
+  followingCount: 0,
+  fansCount: 0,
+  likedTotal: 0,
+  monthSignCount: 0,
+  monthPoints: 0,
+})
 
 onMounted(async () => {
-  if (userStore.user) return
+  if (!userStore.user) {
+    try {
+      await userStore.fetchUser()
+    } catch {}
+  }
   try {
-    await userStore.fetchUser()
+    stats.value = await getUserStats()
   } catch {}
 })
 
@@ -32,10 +46,6 @@ const menus = [
 <template>
   <div class="page profile-page">
     <header class="profile-hero">
-      <div class="hero-actions">
-        <van-icon name="setting-o" />
-        <van-icon name="bell" badge="2" />
-      </div>
       <div class="user-row">
         <van-image
           round
@@ -47,15 +57,14 @@ const menus = [
         <div>
           <h1>{{ userStore.user?.nickName || '加载中' }}</h1>
           <p>{{ userStore.user?.phone || '' }}</p>
-          <span>普通会员 · 再消费 2 次升级</span>
+          <span>本月已签到 {{ stats.monthSignCount }} 天</span>
         </div>
-        <van-icon name="arrow" />
       </div>
       <div class="stats">
-        <div><strong>12</strong><span>关注</span></div>
-        <div><strong>28</strong><span>粉丝</span></div>
-        <div><strong>368</strong><span>获赞</span></div>
-        <div><strong>85</strong><span>积分</span></div>
+        <div @click="router.push('/follow')"><strong>{{ stats.followingCount }}</strong><span>关注</span></div>
+        <div><strong>{{ stats.fansCount }}</strong><span>粉丝</span></div>
+        <div><strong>{{ stats.likedTotal }}</strong><span>获赞</span></div>
+        <div @click="router.push('/sign')"><strong>{{ stats.monthPoints }}</strong><span>本月积分</span></div>
       </div>
     </header>
 
@@ -63,9 +72,9 @@ const menus = [
       <div>
         <small>HMDP MEMBER</small>
         <strong>城市生活会员</strong>
-        <span>每月领取专属优惠券</span>
+        <span>连续签到可累计积分兑换优惠</span>
       </div>
-      <button>查看权益</button>
+      <button @click="router.push('/sign')">去签到</button>
     </section>
 
     <section class="menu-card">
@@ -78,11 +87,11 @@ const menus = [
     </section>
 
     <section class="service-card">
-      <div class="section-heading"><h2>更多服务</h2></div>
-      <van-cell title="浏览历史" icon="clock-o" is-link />
-      <van-cell title="收藏店铺" icon="star-o" is-link />
-      <van-cell title="联系客服" icon="service-o" is-link />
-      <van-cell title="意见反馈" icon="edit" is-link />
+      <div class="section-heading"><h2>快捷入口</h2></div>
+      <van-cell title="发现探店热榜" icon="fire-o" is-link @click="router.push('/blogs')" />
+      <van-cell title="附近好店" icon="location-o" is-link @click="router.push('/nearby')" />
+      <van-cell title="限时秒杀" icon="coupon-o" is-link @click="router.push('/vouchers/1')" />
+      <van-cell title="关于平台" icon="info-o" is-link @click="showToast('黑马点评本地生活服务平台')" />
     </section>
 
     <van-button class="logout-button" block round @click="exit">退出登录</van-button>
@@ -93,7 +102,7 @@ const menus = [
 <style scoped lang="scss">
 .profile-page {
   .profile-hero {
-    padding: 18px 18px 28px;
+    padding: 24px 18px 28px;
     color: #fff;
     background:
       radial-gradient(circle at 75% 15%, rgb(255 218 128 / 40%), transparent 28%),
@@ -101,18 +110,10 @@ const menus = [
     border-radius: 0 0 30px 30px;
   }
 
-  .hero-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 20px;
-    font-size: 21px;
-  }
-
   .user-row {
     display: flex;
     align-items: center;
     gap: 14px;
-    margin-top: 20px;
 
     > div {
       min-width: 0;

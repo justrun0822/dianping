@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { showSuccessToast } from 'vant'
+import { showFailToast, showLoadingToast, showSuccessToast, showToast } from 'vant'
 import VoucherCard from '@/components/VoucherCard.vue'
 import BlogCard from '@/components/BlogCard.vue'
+import { getShopBlogs } from '@/api/blog'
 import { getShopDetail } from '@/api/shop'
-import { getShopVouchers, seckillVoucher } from '@/api/voucher'
+import { getShopVouchers, pollVoucherOrderStatus, seckillVoucher } from '@/api/voucher'
 import { mockBlogs, mockShops, mockVouchers } from '@/mock/data'
 import type { Blog, Shop, Voucher } from '@/types'
-import { firstImage, formatScore, splitImages } from '@/utils/format'
+import { formatScore, splitImages } from '@/utils/format'
 import { mockEnabled } from '@/config/runtime'
 
 const route = useRoute()
@@ -29,14 +30,39 @@ onMounted(async () => {
   try {
     vouchers.value = await getShopVouchers(id)
   } catch {}
-  if (mockEnabled && !blogs.value.length) blogs.value = mockBlogs.slice(0, 2)
+  try {
+    blogs.value = await getShopBlogs(id, 1)
+  } catch {
+    if (mockEnabled && !blogs.value.length) blogs.value = mockBlogs.slice(0, 2)
+  }
 })
 
 const buy = async (voucher: Voucher) => {
   buying.value = voucher.id
   try {
     const orderId = await seckillVoucher(voucher.id)
-    showSuccessToast(`抢购成功，订单号 ${orderId}`)
+    const toast = showLoadingToast({
+      message: `已受理(${orderId})，确认订单中...`,
+      forbidClick: true,
+      duration: 0,
+    })
+    try {
+      const outcome = await pollVoucherOrderStatus(orderId)
+      toast.close()
+      if (outcome.status === 'SUCCEEDED') {
+        if (typeof voucher.stock === 'number' && voucher.stock > 0) {
+          voucher.stock -= 1
+        }
+        showSuccessToast(`抢购成功，订单号 ${orderId}`)
+      } else if (outcome.status === 'FAILED') {
+        showFailToast('下单失败，名额已释放，请重试')
+      } else {
+        showToast(`订单 ${orderId} 正在处理中，请稍后刷新查看`)
+      }
+    } catch {
+      toast.close()
+      showToast(`订单 ${orderId} 已提交，请稍后查询结果`)
+    }
   } finally {
     buying.value = undefined
   }

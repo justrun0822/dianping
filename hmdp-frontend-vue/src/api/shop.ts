@@ -8,10 +8,17 @@ export const getShopsByType = (
   current = 1,
   x?: number,
   y?: number,
+  distance?: number,
 ) =>
   request<Shop[]>({
     url: '/shop/of/type',
-    params: { typeId, current, x, y },
+    params: { typeId, current, x, y, distance },
+  })
+
+export const searchShopsByName = (name?: string, current = 1) =>
+  request<Shop[]>({
+    url: '/shop/of/name',
+    params: { name, current },
   })
 
 export const getShopDetail = (id: number) =>
