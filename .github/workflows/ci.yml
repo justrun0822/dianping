@@ -33,6 +33,9 @@ jobs:
       - name: Frontend end-to-end tests
         working-directory: hmdp-frontend-vue
         run: npm run test:e2e
+      - name: Admin dependencies and build
+        working-directory: hmdp-admin
+        run: npm ci && npm run build
       - name: Validate Compose
         env:
           MYSQL_ROOT_PASSWORD: ci-root-password
@@ -48,7 +51,7 @@ jobs:
           docker compose -f docker-compose.yml -f docker-compose.perf.yml config --quiet
           docker compose -f docker-compose.yml -f docker-compose.multilock.yml config --quiet
       - name: Build container images
-        run: docker compose build backend frontend
+        run: docker compose build backend frontend admin
       - name: Scan backend image
         uses: aquasecurity/trivy-action@0.32.0
         with:
@@ -60,6 +63,13 @@ jobs:
         uses: aquasecurity/trivy-action@0.32.0
         with:
           image-ref: dianping-frontend-vue:latest
+          severity: CRITICAL,HIGH
+          exit-code: '1'
+          ignore-unfixed: true
+      - name: Scan admin image
+        uses: aquasecurity/trivy-action@0.32.0
+        with:
+          image-ref: dianping-admin:latest
           severity: CRITICAL,HIGH
           exit-code: '1'
           ignore-unfixed: true

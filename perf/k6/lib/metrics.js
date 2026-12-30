@@ -12,16 +12,17 @@ export function parseResult(response) {
 }
 
 /**
- * Result.fail is a valid business rejection only when the server returned HTTP 2xx.
- * Transport failures, 4xx authentication/setup failures and 5xx responses are system errors.
+ * Result.fail returns HTTP 400 with errorCode "BUSINESS_ERROR" (or legacy HTTP 2xx with success=false).
+ * Transport failures, auth/validation/not-found 4xx errors and 5xx responses remain system errors.
  */
 export function classify(response) {
   const payload = parseResult(response)
-  const businessRejected = response.status >= 200
-    && response.status < 300
-    && payload?.success === false
+  const businessRejected = payload?.success === false && (
+    (response.status >= 200 && response.status < 300)
+    || (response.status === 400 && payload?.errorCode === 'BUSINESS_ERROR')
+  )
   const systemError = response.status === 0
-    || response.status >= 400
+    || (!businessRejected && response.status >= 400)
     || (!payload && response.status >= 200 && response.status < 300)
 
   systemErrors.add(systemError)

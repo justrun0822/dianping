@@ -60,7 +60,7 @@ for order_id in "${pending_ids[@]}"; do
   fi
 done
 "${compose[@]}" exec -T redis redis-cli DEL \
-  "seckill:stock:${voucher_id}" "seckill:order-map:${voucher_id}" >/dev/null
+  "seckill:stock:${voucher_id}" "seckill:window:${voucher_id}" "seckill:order-map:${voucher_id}" >/dev/null
 "${compose[@]}" exec -T redis redis-cli SET \
   "seckill:stock:${voucher_id}" "$voucher_stock" >/dev/null
 

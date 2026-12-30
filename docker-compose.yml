@@ -88,6 +88,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:-aG1kcC1kZXYtand0LXNlY3JldC1jaGFuZ2UtbWUtMjAyNi0wNy0xMA==}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-aG1kcC1kZXYtcmVmcmVzaC1qd3Qtc2VjcmV0LWNoYW5nZS1tZS0yMDI2}
       ADMIN_PHONE: ${ADMIN_PHONE:-13800138000}
+      ADMIN_BOOTSTRAP_USERNAME: ${ADMIN_BOOTSTRAP_USERNAME:-admin}
+      ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD:-admin123}
       UPLOAD_DIR: /data/uploads
       TZ: Asia/Shanghai
     volumes:
@@ -110,6 +112,20 @@ services:
     ports:
       - "8080:8080"
 
+    volumes:
+      - uploads-data:/usr/share/nginx/html/uploads:ro
+
+  admin:
+    build:
+      context: .
+      dockerfile: hmdp-admin/Dockerfile
+    image: dianping-admin:latest
+    container_name: dianping-admin
+    restart: always
+    depends_on:
+      - backend
+    ports:
+      - "8082:8080"
     volumes:
       - uploads-data:/usr/share/nginx/html/uploads:ro
 

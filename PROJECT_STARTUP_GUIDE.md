@@ -37,6 +37,7 @@ Spring Boot backend container
 | RabbitMQ 管理页 | `rabbitmq` | `rabbitmq:3-management` | `http://localhost:15672` |
 | 后端 | `backend` | 根目录 `Dockerfile` | `http://localhost:8081` |
 | Vue 用户端 | `frontend` | `hmdp-frontend-vue/Dockerfile` | `http://localhost:8080` |
+| Vue 管理后台 | `admin` | `hmdp-admin/Dockerfile` | `http://localhost:8082` |
 
 ## 2. 已调整的文件
 
@@ -87,9 +88,9 @@ docker compose up -d --build
 
 - 拉取 MySQL、Redis、RabbitMQ、nginx、Node、Maven/JDK 等镜像。
 - 构建 Spring Boot 后端镜像。
-- 构建 Vue 用户端 nginx 镜像。
+- 构建 Vue 用户端与管理后台 nginx 镜像。
 - 启动全部容器。
-- 首次启动 MySQL 时自动导入 `src/main/resources/db/hmdp.sql`。
+- 后端启动时由 Flyway 自动按顺序执行 `V1`–`V4` 数据库迁移脚本。
 
 首次构建会比较慢，后续会使用 Docker 缓存，速度会快很多。
 
@@ -109,6 +110,7 @@ dianping-redis
 dianping-rabbitmq
 dianping-backend
 dianping-frontend
+dianping-admin
 ```
 
 如果某个服务没有启动成功，查看日志：
@@ -133,8 +135,9 @@ docker compose logs -f
 
 ```text
 Vue 用户端: http://localhost:8080
+Vue 管理后台: http://localhost:8082 (本地开发引导账号 admin / admin123，生产需通过 ADMIN_BOOTSTRAP_PASSWORD 注入)
 后端接口: http://localhost:8081
-接口文档: http://localhost:8081/doc.html
+接口文档(仅本地 dev profile): http://localhost:8081/swagger-ui.html
 RabbitMQ 管理页: http://localhost:15672
 ```
 
@@ -312,7 +315,7 @@ RoutingKey: XA, YD
 ```yaml
 frontend:
   ports:
-    - "8090:80"
+    - "8090:8080"
 ```
 
 然后重新启动：
