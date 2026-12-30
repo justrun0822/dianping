@@ -14,8 +14,13 @@ export interface Voucher {
 
 export interface SeckillVoucher {
   voucherId: number
+  shopId?: number
   title: string
   shopName: string
+  subTitle?: string
+  rules?: string
+  payValue?: number
+  actualValue?: number
   stock: number
   beginTime: string
   endTime: string

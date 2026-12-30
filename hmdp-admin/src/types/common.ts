@@ -3,6 +3,8 @@ export interface ApiResponse<T> {
   data: T
   errorMsg?: string
   total?: number
+  errorCode?: string
+  requestId?: string
 }
 
 export interface PageResult<T> {
@@ -16,7 +18,12 @@ export interface PageQuery {
   current: number
   size: number
   keyword?: string
-  status?: string
+  status?: number | string
+  typeId?: number | string
+  shopId?: number | string
+  type?: number | string
+  startDate?: string
+  endDate?: string
 }
 
 export interface AdminInfo {

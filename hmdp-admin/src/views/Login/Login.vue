@@ -4,17 +4,24 @@ import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 
+const isDev = import.meta.env.DEV
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 const loading = ref(false)
-const form = reactive({ username: 'admin', password: 'admin123', remember: true })
+const form = reactive({
+  username: isDev ? 'admin' : '',
+  password: '',
+  remember: true,
+})
 
 async function submit() {
-  if (!form.username || !form.password) return ElMessage.warning('请输入用户名和密码')
+  if (!form.username.trim() || !form.password) {
+    return ElMessage.warning('请输入用户名和密码')
+  }
   loading.value = true
   try {
-    await userStore.login(form)
+    await userStore.login({ username: form.username.trim(), password: form.password })
     ElMessage.success('登录成功')
     router.replace(String(route.query.redirect || '/dashboard'))
   } finally {
@@ -49,12 +56,11 @@ async function submit() {
             <el-input v-model="form.password" prefix-icon="Lock" type="password" show-password placeholder="登录密码" />
           </el-form-item>
           <div class="login-options">
-            <el-checkbox v-model="form.remember">记住登录状态</el-checkbox>
-            <el-link type="primary">忘记密码</el-link>
+            <el-checkbox v-model="form.remember">保持登录会话</el-checkbox>
           </div>
           <el-button type="primary" class="login-button" :loading="loading" @click="submit">登录系统</el-button>
         </el-form>
-        <div class="demo-tip">演示账号：admin / admin123</div>
+        <div v-if="isDev" class="demo-tip">本地开发默认引导账号：admin / admin123（生产环境由环境变量注入）</div>
       </el-card>
     </section>
   </div>

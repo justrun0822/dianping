@@ -3,6 +3,7 @@ export interface User {
   icon: string
   nickName: string
   phone: string
+  role?: string
   status: number
   createTime: string
   lastLoginTime?: string
@@ -12,6 +13,8 @@ export interface AdminUser {
   id: number
   username: string
   realName: string
+  avatar?: string
+  roleId?: number
   roleName: string
   phone: string
   status: number
@@ -23,6 +26,7 @@ export interface Role {
   name: string
   code: string
   description: string
+  permissions?: string[]
   status: number
   createTime: string
 }

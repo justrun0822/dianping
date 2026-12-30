@@ -1,7 +1,16 @@
 <script setup lang="ts">
+import { onMounted } from 'vue'
 import { useAppStore } from '@/stores/app'
+import { useUserStore } from '@/stores/user'
 
 const appStore = useAppStore()
+const userStore = useUserStore()
+
+onMounted(() => {
+  if (!userStore.userInfo && userStore.token) {
+    userStore.fetchUser().catch(() => {})
+  }
+})
 </script>
 
 <template>

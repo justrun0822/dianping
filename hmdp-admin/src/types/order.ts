@@ -1,5 +1,5 @@
 export interface Order {
-  id: number
+  id: string | number
   userId: number
   userName: string
   voucherId: number

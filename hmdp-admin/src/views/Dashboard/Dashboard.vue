@@ -1,7 +1,20 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import * as echarts from 'echarts'
-import { dashboardOverview, mockOrders, mockShops, orderTrend, trendDates, userTrend } from '@/mock/data'
+import { getOrderPage } from '@/api/order'
+import { getShopPage } from '@/api/shop'
+import {
+  getOrderTrend,
+  getOverview,
+  getShopTypeStats,
+  getUserTrend,
+  type NameValueStat,
+  type OrderTrendPoint,
+  type OverviewStats,
+  type UserTrendPoint,
+} from '@/api/statistics'
+import type { OrderItem } from '@/types/order'
+import type { ShopItem } from '@/types/shop'
 import { formatMoney } from '@/utils/format'
 
 const trendRef = ref<HTMLElement>()
@@ -9,29 +22,89 @@ const typeRef = ref<HTMLElement>()
 let trendChart: echarts.ECharts | undefined
 let typeChart: echarts.ECharts | undefined
 
-const metrics = [
-  { label: '平台用户数', value: dashboardOverview.users.toLocaleString(), change: `今日新增 ${dashboardOverview.todayUsers}`, icon: 'User', color: '#5b8ff9' },
-  { label: '入驻商户数', value: dashboardOverview.shops.toLocaleString(), change: '本月新增 28', icon: 'Shop', color: '#61d9a6' },
-  { label: '累计订单量', value: dashboardOverview.orders.toLocaleString(), change: `今日订单 ${dashboardOverview.todayOrders}`, icon: 'List', color: '#f6bd16' },
-  { label: '累计交易额', value: formatMoney(dashboardOverview.sales), change: `今日 ${formatMoney(dashboardOverview.todaySales)}`, icon: 'Wallet', color: '#ff7a45' },
-]
+const overview = ref<OverviewStats>({
+  users: 0,
+  todayUsers: 0,
+  shops: 0,
+  monthShops: 0,
+  orders: 0,
+  todayOrders: 0,
+  sales: 0,
+  todaySales: 0,
+  todayUv: 0,
+})
+const recentOrders = ref<OrderItem[]>([])
+const topShops = ref<ShopItem[]>([])
 
-function renderCharts() {
+const metrics = computed(() => [
+  {
+    label: '平台用户数',
+    value: overview.value.users.toLocaleString(),
+    change: `今日新增 ${overview.value.todayUsers} · 今日 UV ${overview.value.todayUv}`,
+    icon: 'User',
+    color: '#5b8ff9',
+  },
+  {
+    label: '入驻商户数',
+    value: overview.value.shops.toLocaleString(),
+    change: `本月新增 ${overview.value.monthShops}`,
+    icon: 'Shop',
+    color: '#61d9a6',
+  },
+  {
+    label: '累计订单量',
+    value: overview.value.orders.toLocaleString(),
+    change: `今日订单 ${overview.value.todayOrders}`,
+    icon: 'List',
+    color: '#f6bd16',
+  },
+  {
+    label: '累计交易额',
+    value: formatMoney(overview.value.sales),
+    change: `今日 ${formatMoney(overview.value.todaySales)}`,
+    icon: 'Wallet',
+    color: '#ff7a45',
+  },
+])
+
+function renderCharts(
+  users: UserTrendPoint[],
+  orders: OrderTrendPoint[],
+  shopTypes: NameValueStat[],
+) {
   if (trendRef.value) {
+    trendChart?.dispose()
     trendChart = echarts.init(trendRef.value)
+    const dates = users.map((u) => u.date)
     trendChart.setOption({
       tooltip: { trigger: 'axis' },
       legend: { data: ['新增用户', '订单量'], right: 10 },
       grid: { left: 45, right: 22, top: 48, bottom: 30 },
-      xAxis: { type: 'category', data: trendDates, boundaryGap: false },
+      xAxis: { type: 'category', data: dates, boundaryGap: false },
       yAxis: { type: 'value', splitLine: { lineStyle: { color: '#edf0f5' } } },
       series: [
-        { name: '新增用户', data: userTrend, type: 'line', smooth: true, symbol: 'circle', areaStyle: { color: 'rgba(91,143,249,.12)' }, itemStyle: { color: '#5b8ff9' } },
-        { name: '订单量', data: orderTrend, type: 'line', smooth: true, symbol: 'circle', itemStyle: { color: '#ff7a45' } },
+        {
+          name: '新增用户',
+          data: users.map((u) => u.count),
+          type: 'line',
+          smooth: true,
+          symbol: 'circle',
+          areaStyle: { color: 'rgba(91,143,249,.12)' },
+          itemStyle: { color: '#5b8ff9' },
+        },
+        {
+          name: '订单量',
+          data: orders.map((o) => o.orders),
+          type: 'line',
+          smooth: true,
+          symbol: 'circle',
+          itemStyle: { color: '#ff7a45' },
+        },
       ],
     })
   }
   if (typeRef.value) {
+    typeChart?.dispose()
     typeChart = echarts.init(typeRef.value)
     typeChart.setOption({
       tooltip: { trigger: 'item' },
@@ -40,10 +113,7 @@ function renderCharts() {
         type: 'pie',
         radius: ['45%', '68%'],
         center: ['50%', '45%'],
-        data: [
-          { value: 168, name: '美食' }, { value: 76, name: '休闲娱乐' },
-          { value: 58, name: '酒店' }, { value: 44, name: '丽人' }, { value: 40, name: '其他' },
-        ],
+        data: shopTypes,
       }],
     })
   }
@@ -55,10 +125,22 @@ function resize() {
 }
 
 onMounted(async () => {
+  const [ov, uTrend, oTrend, sTypes, ordersPage, shopsPage] = await Promise.all([
+    getOverview(),
+    getUserTrend(7),
+    getOrderTrend(7),
+    getShopTypeStats(),
+    getOrderPage({ current: 1, size: 5 }),
+    getShopPage({ current: 1, size: 5 }),
+  ])
+  overview.value = ov
+  recentOrders.value = ordersPage.records
+  topShops.value = shopsPage.records
   await nextTick()
-  renderCharts()
+  renderCharts(uTrend, oTrend, sTypes)
   window.addEventListener('resize', resize)
 })
+
 onBeforeUnmount(() => {
   window.removeEventListener('resize', resize)
   trendChart?.dispose()
@@ -69,7 +151,7 @@ onBeforeUnmount(() => {
 <template>
   <div>
     <h1 class="page-title">数据看板</h1>
-    <p class="page-subtitle">上午好，今天是平台稳定运行的又一天。</p>
+    <p class="page-subtitle">实时聚合平台用户、商户、订单与 HyperLogLog UV 指标。</p>
     <section class="metric-grid">
       <el-card v-for="item in metrics" :key="item.label" class="metric-card" shadow="never">
         <div class="metric-label">{{ item.label }}</div>
@@ -91,8 +173,8 @@ onBeforeUnmount(() => {
     <section class="dashboard-grid">
       <el-card shadow="never">
         <TableToolbar title="最新订单" />
-        <el-table :data="mockOrders" size="large">
-          <el-table-column prop="id" label="订单号" min-width="150" />
+        <el-table :data="recentOrders" size="large" empty-text="暂无订单记录">
+          <el-table-column prop="id" label="订单号" min-width="160" />
           <el-table-column prop="userName" label="用户" width="110" />
           <el-table-column prop="shopName" label="商户" min-width="140" />
           <el-table-column label="金额" width="100">
@@ -102,8 +184,8 @@ onBeforeUnmount(() => {
         </el-table>
       </el-card>
       <el-card shadow="never">
-        <TableToolbar title="热门商户" />
-        <el-table :data="mockShops.slice(0, 3)" size="large">
+        <TableToolbar title="入驻商户" />
+        <el-table :data="topShops" size="large" empty-text="暂无商户数据">
           <el-table-column prop="name" label="商户" min-width="130" />
           <el-table-column prop="sold" label="销量" width="80" />
           <el-table-column prop="score" label="评分" width="70" />
