@@ -25,23 +25,29 @@ services:
       retries: 10
 
   redis:
-    image: redis:6.2
+    image: redis:7.4-alpine
     container_name: dianping-redis
     restart: always
     ports:
       # 宿主机 6379 已被其他项目占用，本项目本地开发统一使用 6380。
       - "6380:6379"
-    command: ["redis-server", "--appendonly", "yes"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-}
+    command:
+      - sh
+      - -c
+      - 'if [ -n "$$REDIS_PASSWORD" ]; then exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"; else exec redis-server --appendonly yes; fi'
     volumes:
       - redis-data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 10
 
   rabbitmq:
-    image: rabbitmq:3-management
+    image: rabbitmq:4.0-management-alpine
     container_name: dianping-rabbitmq
     restart: always
     ports:
@@ -87,6 +93,8 @@ services:
       # 生产部署必须在 .env 中替换；默认值仅用于本地学习环境。
       JWT_SECRET: ${JWT_SECRET:-aG1kcC1kZXYtand0LXNlY3JldC1jaGFuZ2UtbWUtMjAyNi0wNy0xMA==}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-aG1kcC1kZXYtcmVmcmVzaC1qd3Qtc2VjcmV0LWNoYW5nZS1tZS0yMDI2}
+      # Local Docker Compose exposes plain HTTP 8080/8082; docker-compose.prod.yml enforces true.
+      JWT_REFRESH_COOKIE_SECURE: ${JWT_REFRESH_COOKIE_SECURE:-false}
       ADMIN_PHONE: ${ADMIN_PHONE:-13800138000}
       ADMIN_BOOTSTRAP_USERNAME: ${ADMIN_BOOTSTRAP_USERNAME:-admin}
       ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD:-admin123}
@@ -108,12 +116,17 @@ services:
     container_name: dianping-frontend
     restart: always
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     ports:
       - "8080:8080"
-
     volumes:
       - uploads-data:/usr/share/nginx/html/uploads:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
 
   admin:
     build:
@@ -123,11 +136,17 @@ services:
     container_name: dianping-admin
     restart: always
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     ports:
       - "8082:8080"
     volumes:
       - uploads-data:/usr/share/nginx/html/uploads:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
 
 volumes:
   mysql-data:

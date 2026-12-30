@@ -21,9 +21,9 @@ class InfrastructureContainersTest {
             .withDatabaseName("dingping");
     @Container
     static final GenericContainer<?> REDIS = new GenericContainer<>(
-            DockerImageName.parse("redis:6.2")).withExposedPorts(6379);
+            DockerImageName.parse("redis:7.4-alpine")).withExposedPorts(6379);
     @Container
-    static final RabbitMQContainer RABBITMQ = new RabbitMQContainer("rabbitmq:3-management");
+    static final RabbitMQContainer RABBITMQ = new RabbitMQContainer("rabbitmq:4.0-management-alpine");
 
     @Test
     void infrastructureImagesStartSuccessfully() throws Exception {
@@ -35,7 +35,7 @@ class InfrastructureContainersTest {
                 .dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
                 .locations("classpath:db/migration")
                 .load();
-        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(4);
+        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(5);
 
         try (var connection = MYSQL.createConnection("");
              var statement = connection.createStatement()) {

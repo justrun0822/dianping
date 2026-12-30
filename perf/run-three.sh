@@ -9,13 +9,13 @@ case "$scenario" in
   *) echo "Unknown scenario: $scenario" >&2; exit 2 ;;
 esac
 
-perf/capture-environment.sh "$scenario"
+bash perf/capture-environment.sh "$scenario"
 
 prepare_run() {
   if [[ "$scenario" == "shop-cache-cold" ]]; then
-    perf/reset-cold-cache.sh
+    bash perf/reset-cold-cache.sh
   elif [[ "$scenario" == "seckill" || "$scenario" == "auth-refresh" ]]; then
-    perf/prepare-fixtures.sh
+    bash perf/prepare-fixtures.sh
   fi
 }
 
@@ -31,7 +31,7 @@ run_k6() {
     -e VOUCHER_ID="${VOUCHER_ID:-900001}" \
     k6
   if [[ "$scenario" == "seckill" ]]; then
-    perf/verify-seckill.sh
+    bash perf/verify-seckill.sh
   fi
 }
 
@@ -54,4 +54,4 @@ report_args=(
 if [[ -n "${BASELINE_REPORT:-}" ]]; then
   report_args+=(--baseline "$BASELINE_REPORT")
 fi
-python perf/report_median.py "${report_args[@]}"
+python3 perf/report_median.py "${report_args[@]}"

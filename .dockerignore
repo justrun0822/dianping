@@ -1,6 +1,11 @@
 .git
 .idea
+.env
+.env.*
 target
+uploads
+perf
 **/node_modules
 **/dist
-hmdp-frontend
+hmdp-frontend-vue/test-results
+hmdp-frontend-vue/playwright-report

@@ -107,11 +107,16 @@
             <artifactId>mybatis-plus-jsqlparser</artifactId>
             <version>${mybatis-plus.version}</version>
         </dependency>
-        <!--hutool-->
+        <!--hutool minimal modules (patched against hutool-all 5.7.17 CVEs)-->
         <dependency>
             <groupId>cn.hutool</groupId>
-            <artifactId>hutool-all</artifactId>
-            <version>5.7.17</version>
+            <artifactId>hutool-core</artifactId>
+            <version>5.8.38</version>
+        </dependency>
+        <dependency>
+            <groupId>cn.hutool</groupId>
+            <artifactId>hutool-json</artifactId>
+            <version>5.8.38</version>
         </dependency>
         <dependency>
             <groupId>org.aspectj</groupId>

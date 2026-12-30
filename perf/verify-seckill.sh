@@ -5,11 +5,10 @@ compose=(docker compose -f docker-compose.yml -f docker-compose.perf.yml)
 voucher_id="${VOUCHER_ID:-900001}"
 initial_stock="${VOUCHER_STOCK:-100}"
 expected_orders="${EXPECTED_ORDERS:-${VUS:-100}}"
-mysql_root_password="${MYSQL_ROOT_PASSWORD:-290390}"
 
 mysql_value() {
-  "${compose[@]}" exec -T mysql mysql --batch --skip-column-names \
-    --user=root --password="$mysql_root_password" dingping --execute="$1" | tr -d '\r'
+  "${compose[@]}" exec -T mysql sh -c \
+    'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --batch --skip-column-names --user=root dingping --execute="$1"' _ "$1" | tr -d '\r'
 }
 
 for _ in $(seq 1 90); do

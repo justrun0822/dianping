@@ -87,7 +87,7 @@ class MultiLockIntegrationTest {
     }
 
     private static GenericContainer<?> redis() {
-        return new GenericContainer<>(DockerImageName.parse("redis:6.2"))
+        return new GenericContainer<>(DockerImageName.parse("redis:7.4-alpine"))
                 .withExposedPorts(6379);
     }
 

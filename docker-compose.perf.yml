@@ -34,6 +34,8 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+      frontend:
+        condition: service_healthy
     environment:
       BASE_URL: ${PERF_BASE_URL:-http://frontend:8080}
       SCENARIO: ${SCENARIO:-shop-cache}

@@ -7,7 +7,6 @@ health_url="${PERF_HEALTH_URL:-http://localhost:18081/actuator/health}"
 user_count="${PERF_USER_COUNT:-100}"
 voucher_id="${VOUCHER_ID:-900001}"
 voucher_stock="${VOUCHER_STOCK:-100}"
-mysql_root_password="${MYSQL_ROOT_PASSWORD:-290390}"
 verification_code="246810"
 
 mkdir -p perf/data perf/results
@@ -31,8 +30,7 @@ wait_for_health
 "${compose[@]}" exec -T rabbitmq rabbitmqctl purge_queue QA >/dev/null 2>&1 || true
 "${compose[@]}" exec -T rabbitmq rabbitmqctl purge_queue QD >/dev/null 2>&1 || true
 
-"${compose[@]}" exec -T mysql mysql \
-  --user=root --password="$mysql_root_password" dingping <<SQL
+"${compose[@]}" exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --user=root dingping' <<SQL
 DELETE FROM tb_voucher_order WHERE voucher_id = ${voucher_id};
 INSERT INTO tb_voucher
   (id, shop_id, title, sub_title, rules, pay_value, actual_value, type, status)
@@ -67,9 +65,8 @@ done
 "${compose[@]}" start backend >/dev/null
 wait_for_health
 
-mapfile -t phones < <("${compose[@]}" exec -T mysql mysql \
-  --batch --skip-column-names --user=root --password="$mysql_root_password" \
-  dingping --execute="SELECT phone FROM tb_user ORDER BY id LIMIT ${user_count}" | tr -d '\r')
+mapfile -t phones < <("${compose[@]}" exec -T mysql sh -c \
+  "MYSQL_PWD=\"\$MYSQL_ROOT_PASSWORD\" mysql --batch --skip-column-names --user=root dingping --execute=\"SELECT phone FROM tb_user ORDER BY id LIMIT ${user_count}\"" | tr -d '\r')
 
 if [[ "${#phones[@]}" -lt "$user_count" ]]; then
   echo "Requested ${user_count} users but only found ${#phones[@]}" >&2
