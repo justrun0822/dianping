@@ -56,7 +56,6 @@ const menus = [
         />
         <div>
           <h1>{{ userStore.user?.nickName || '加载中' }}</h1>
-          <p>{{ userStore.user?.phone || '' }}</p>
           <span>本月已签到 {{ stats.monthSignCount }} 天</span>
         </div>
       </div>

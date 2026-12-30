@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { showSuccessToast } from 'vant'
 import BlogCard from '@/components/BlogCard.vue'
 import EmptyView from '@/components/EmptyView.vue'
-import { getFollowBlogs } from '@/api/blog'
+import { getFollowBlogs, toggleBlogLike } from '@/api/blog'
 import { getMyFollows, toggleFollow } from '@/api/follow'
 import { mockFollowUsers } from '@/mock/data'
 import type { Blog, FollowUser } from '@/types'
@@ -32,15 +32,22 @@ const loadFollows = async () => {
   }
 }
 
+let fetchingFeed = false
+
 const loadFeed = async (reset = false) => {
-  if (loadingFeed.value) return
   if (reset) {
+    fetchingFeed = false
+    loadingFeed.value = false
     feedBlogs.value = []
     feedMinTime.value = Date.now()
     feedOffset.value = 0
     feedFinished.value = false
   }
-  if (feedFinished.value) return
+  if (fetchingFeed || feedFinished.value) {
+    loadingFeed.value = false
+    return
+  }
+  fetchingFeed = true
   loadingFeed.value = true
   try {
     const result = await getFollowBlogs(feedMinTime.value, feedOffset.value)
@@ -58,7 +65,20 @@ const loadFeed = async (reset = false) => {
   } catch {
     feedFinished.value = true
   } finally {
+    fetchingFeed = false
     loadingFeed.value = false
+  }
+}
+
+const likeFeedBlog = async (blog: Blog) => {
+  const previous = Boolean(blog.isLike)
+  blog.isLike = !previous
+  blog.liked += previous ? -1 : 1
+  try {
+    await toggleBlogLike(blog.id)
+  } catch {
+    blog.isLike = previous
+    blog.liked += previous ? 1 : -1
   }
 }
 
@@ -115,6 +135,7 @@ onMounted(loadFollows)
       <van-list
         v-model:loading="loadingFeed"
         :finished="feedFinished"
+        :immediate-check="false"
         finished-text="没有更多关注动态了"
         @load="loadFeed(false)"
       >
@@ -124,6 +145,7 @@ onMounted(loadFollows)
             :key="blog.id"
             :blog="blog"
             @click="router.push(`/blog/${blog.id}`)"
+            @like="likeFeedBlog"
           />
         </div>
         <EmptyView v-else-if="feedFinished" text="关注的作者暂未发布新动态" />

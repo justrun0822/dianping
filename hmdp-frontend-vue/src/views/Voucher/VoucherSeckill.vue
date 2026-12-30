@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showFailToast, showLoadingToast, showSuccessToast, showToast } from 'vant'
 import VoucherCard from '@/components/VoucherCard.vue'
@@ -11,27 +11,30 @@ import { mockEnabled } from '@/config/runtime'
 
 const route = useRoute()
 const router = useRouter()
-const shopId = Number(route.params.shopId || 1)
+const shopId = computed(() => Number(route.params.shopId || 1))
 const vouchers = ref<Voucher[]>([])
 const buying = ref<number>()
 
 const countdownMillis = computed(() => {
   const now = Date.now()
   const activeEnds = vouchers.value
-    .filter((v) => v.endTime)
-    .map((v) => Date.parse(v.endTime!))
+    .filter((v) => v.type === 1 && v.endTime)
+    .map((v) => Date.parse(v.endTime!.replace(' ', 'T')))
     .filter((ts) => Number.isFinite(ts) && ts > now)
   if (!activeEnds.length) return 0
   return Math.min(...activeEnds) - now
 })
 
-onMounted(async () => {
+const loadVouchers = async () => {
   try {
-    vouchers.value = await getShopVouchers(shopId)
+    vouchers.value = await getShopVouchers(shopId.value)
   } catch {
     vouchers.value = mockEnabled ? mockVouchers : []
   }
-})
+}
+
+onMounted(loadVouchers)
+watch(shopId, loadVouchers)
 
 const buy = async (voucher: Voucher) => {
   buying.value = voucher.id
@@ -59,6 +62,8 @@ const buy = async (voucher: Voucher) => {
       toast.close()
       showToast(`订单 ${orderId} 已提交，请稍后查询结果`)
     }
+  } catch {
+    // Error toast is already displayed by request interceptor.
   } finally {
     buying.value = undefined
   }

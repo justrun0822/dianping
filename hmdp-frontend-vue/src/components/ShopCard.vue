@@ -21,7 +21,7 @@ defineEmits<{ click: [shop: Shop] }>()
     <div class="shop-info">
       <div class="shop-title">
         <h3>{{ shop.name }}</h3>
-        <span>{{ formatDistance(shop.distance) }}</span>
+        <span v-if="formatDistance(shop.distance)">{{ formatDistance(shop.distance) }}</span>
       </div>
       <div class="rating-row">
         <van-rate
@@ -33,11 +33,11 @@ defineEmits<{ click: [shop: Shop] }>()
           void-color="#ddd"
         />
         <b>{{ formatScore(shop.score).toFixed(1) }}</b>
-        <span>{{ shop.comments || 368 }} 条评价</span>
+        <span>{{ shop.comments ?? 0 }} 条评价</span>
       </div>
       <div class="shop-meta">
         <span>{{ shop.area || '热门商圈' }}</span>
-        <span>人均 ¥{{ shop.avgPrice || 88 }}</span>
+        <span v-if="shop.avgPrice != null">人均 ¥{{ shop.avgPrice }}</span>
       </div>
       <p class="line-clamp-2">
         {{ shop.description || '本地人气好店，环境舒适，适合朋友聚会与周末打卡。' }}

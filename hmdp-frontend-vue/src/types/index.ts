@@ -74,7 +74,7 @@ export interface Voucher {
 }
 
 export interface VoucherOrderStatus {
-  orderId: number
+  orderId: string
   status: 'PENDING' | 'SUCCEEDED' | 'FAILED'
 }
 

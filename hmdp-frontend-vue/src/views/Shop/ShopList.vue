@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ShopCard from '@/components/ShopCard.vue'
 import EmptyView from '@/components/EmptyView.vue'
@@ -21,31 +21,40 @@ const title = computed(() =>
   keyword.value ? `搜索：${keyword.value}` : String(route.query.title || '附近好店'),
 )
 
+let fetching = false
+
 const load = async () => {
+  if (fetching || finished.value) {
+    loading.value = false
+    refreshing.value = false
+    return
+  }
+  fetching = true
+  loading.value = true
   try {
     const data = keyword.value
       ? await searchShopsByName(keyword.value, current.value)
       : await getShopsByType(typeId.value, current.value)
     shops.value.push(...data)
     finished.value = data.length < (keyword.value ? 10 : 5)
+    current.value++
   } catch {
     if (mockEnabled && current.value === 1) shops.value = mockShops
     finished.value = true
   } finally {
+    fetching = false
     loading.value = false
     refreshing.value = false
-    current.value++
   }
 }
 
 const refresh = () => {
+  fetching = false
   finished.value = false
   current.value = 1
   shops.value = []
   load()
 }
-
-onMounted(load)
 </script>
 
 <template>
@@ -66,7 +75,7 @@ onMounted(load)
         <div v-if="shops.length" class="shop-list">
           <ShopCard
             v-for="shop in shops"
-            :key="`${shop.id}-${shops.indexOf(shop)}`"
+            :key="shop.id"
             :shop="shop"
             @click="router.push(`/shop/${shop.id}`)"
           />

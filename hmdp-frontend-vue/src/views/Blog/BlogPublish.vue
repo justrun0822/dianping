@@ -61,7 +61,7 @@ const chooseShop = (shop: Shop) => {
 const pickImages = async () => {
   const input = document.createElement('input')
   input.type = 'file'
-  input.accept = 'image/*'
+  input.accept = 'image/jpeg,image/png,image/webp'
   input.multiple = true
   input.onchange = async () => {
     const files = Array.from(input.files || [])

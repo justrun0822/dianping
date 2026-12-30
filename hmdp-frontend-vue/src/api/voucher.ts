@@ -5,13 +5,14 @@ export const getShopVouchers = (shopId: number) =>
   request<Voucher[]>({ url: `/voucher/list/${shopId}` })
 
 export const seckillVoucher = (id: number) =>
-  request<number>({ url: `/voucher-order/seckill/${id}`, method: 'POST' })
+  request<string | number>({ url: `/voucher-order/seckill/${id}`, method: 'POST' })
+    .then((orderId) => String(orderId))
 
-export const getVoucherOrderStatus = (orderId: number) =>
+export const getVoucherOrderStatus = (orderId: string) =>
   request<VoucherOrderStatus>({ url: `/voucher-order/${orderId}/status` })
 
 export async function pollVoucherOrderStatus(
-  orderId: number,
+  orderId: string,
   options: { maxAttempts?: number; intervalMs?: number } = {},
 ): Promise<VoucherOrderStatus> {
   const maxAttempts = options.maxAttempts ?? 15

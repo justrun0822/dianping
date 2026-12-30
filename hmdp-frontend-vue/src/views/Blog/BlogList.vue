@@ -23,25 +23,41 @@ const rankTabs = [
 
 const activeLabel = computed(() => rankTabs.find(tab => tab.value === active.value)?.label ?? '日榜')
 
+let fetching = false
+let requestSeq = 0
+
 const resetList = () => {
+  requestSeq++
+  fetching = false
+  loading.value = false
   blogs.value = []
   current.value = 1
   finished.value = false
 }
 
 const load = async () => {
-  if (loading.value || finished.value) return
+  if (fetching || finished.value) {
+    loading.value = false
+    return
+  }
+  const seq = requestSeq
+  fetching = true
   loading.value = true
   try {
     const data = await getBlogHotRank(active.value, current.value)
+    if (seq !== requestSeq) return
     blogs.value.push(...data)
     finished.value = data.length < 10
+    current.value++
   } catch {
+    if (seq !== requestSeq) return
     if (mockEnabled && current.value === 1) blogs.value = mockBlogs
     finished.value = true
   } finally {
-    current.value++
-    loading.value = false
+    if (seq === requestSeq) {
+      fetching = false
+      loading.value = false
+    }
   }
 }
 
@@ -87,7 +103,13 @@ onMounted(load)
       />
     </van-tabs>
 
-    <van-list v-model:loading="loading" :finished="finished" finished-text="已经看到底啦" @load="load">
+    <van-list
+      v-model:loading="loading"
+      :finished="finished"
+      :immediate-check="false"
+      finished-text="已经看到底啦"
+      @load="load"
+    >
       <div class="masonry">
         <BlogCard
           v-for="blog in blogs"

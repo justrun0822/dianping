@@ -7,17 +7,26 @@ import { getToken, removeToken, setToken } from '@/utils/auth'
 export const useUserStore = defineStore('user', () => {
   const token = ref(getToken())
   const user = ref<UserInfo | null>(null)
-  const isLoggedIn = computed(() => Boolean(token.value))
+  const isLoggedIn = computed(() => Boolean(token.value || getToken()))
 
   const login = async (form: LoginForm) => {
     const value = await userApi.login(form)
     token.value = value
     setToken(value)
-    await fetchUser()
+    try {
+      await fetchUser()
+    } catch (error) {
+      token.value = ''
+      user.value = null
+      removeToken()
+      throw error
+    }
   }
 
   const fetchUser = async () => {
-    if (!token.value) return null
+    const current = getToken()
+    token.value = current
+    if (!current) return null
     user.value = await userApi.getCurrentUser()
     return user.value
   }

@@ -5,7 +5,7 @@ import BottomTabbar from '@/components/BottomTabbar.vue'
 import ShopCard from '@/components/ShopCard.vue'
 import BlogCard from '@/components/BlogCard.vue'
 import { getShopTypes, getShopsByType } from '@/api/shop'
-import { getHotBlogs } from '@/api/blog'
+import { getHotBlogs, toggleBlogLike } from '@/api/blog'
 import { mockBlogs, mockShops, mockShopTypes } from '@/mock/data'
 import type { Blog, Shop, ShopType } from '@/types'
 import { useAppStore } from '@/stores/app'
@@ -48,6 +48,18 @@ onMounted(async () => {
 const search = () => router.push({ path: '/shops', query: { keyword: keyword.value } })
 const openType = (type: ShopType) =>
   router.push({ path: '/shops', query: { typeId: String(type.id), title: type.name } })
+
+const likeHomeBlog = async (blog: Blog) => {
+  const previous = Boolean(blog.isLike)
+  blog.isLike = !previous
+  blog.liked += previous ? -1 : 1
+  try {
+    await toggleBlogLike(blog.id)
+  } catch {
+    blog.isLike = previous
+    blog.liked += previous ? 1 : -1
+  }
+}
 </script>
 
 <template>
@@ -121,6 +133,7 @@ const openType = (type: ShopType) =>
           :key="blog.id"
           :blog="blog"
           @click="router.push(`/blog/${blog.id}`)"
+          @like="likeHomeBlog"
         />
       </div>
     </section>

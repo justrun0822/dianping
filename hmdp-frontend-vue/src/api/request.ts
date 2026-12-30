@@ -63,12 +63,14 @@ client.interceptors.response.use(
   async (error) => {
     const config = error.config as RetryableRequestConfig | undefined
     const errorCode = error.response?.data?.errorCode
+    const isLogoutRequest = Boolean(config?.url?.includes('/user/logout'))
     if (
       error.response?.status === 401
       && errorCode === 'ACCESS_TOKEN_EXPIRED'
       && config
       && !config._authRetried
       && !config.url?.includes('/user/refresh')
+      && !isLogoutRequest
     ) {
       config._authRetried = true
       try {
@@ -86,7 +88,7 @@ client.interceptors.response.use(
         return Promise.reject(refreshError)
       }
     }
-    if (error.response?.status === 401) {
+    if (error.response?.status === 401 && !isLogoutRequest) {
       removeToken()
       redirectToLogin()
     }

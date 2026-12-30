@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showFailToast, showSuccessToast } from 'vant'
 import {
@@ -20,35 +20,57 @@ import { mockEnabled } from '@/config/runtime'
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
-const id = Number(route.params.id)
-const mockBlog = mockBlogs.find((item) => item.id === id) || mockBlogs[0]
-const blog = ref<Blog | null>(mockEnabled ? mockBlog : null)
+const id = computed(() => Number(route.params.id))
+const blog = ref<Blog | null>(null)
 const likedUsers = ref<UserInfo[]>([])
 const comments = ref<BlogComment[]>([])
+const commentPage = ref(1)
+const hasMoreComments = ref(false)
+const loadingComments = ref(false)
 const commentText = ref('')
 const submittingComment = ref(false)
 const following = ref(false)
 const images = computed(() => blog.value ? splitImages(blog.value.images) : [])
+const formattedContent = computed(() =>
+  (blog.value?.content || '').replace(/<br\s*\/?>/gi, '\n'),
+)
 const isAuthor = computed(() =>
   Boolean(blog.value && userStore.user && blog.value.userId === userStore.user.id),
 )
 
-const loadComments = async () => {
-  try {
-    comments.value = await getBlogComments(id, 1)
-  } catch {
+const loadComments = async (reset = true) => {
+  if (loadingComments.value) return
+  if (reset) {
+    commentPage.value = 1
     comments.value = []
+  }
+  loadingComments.value = true
+  try {
+    const list = await getBlogComments(id.value, commentPage.value)
+    comments.value = reset ? list : [...comments.value, ...list]
+    hasMoreComments.value = list.length >= 10
+    if (list.length) commentPage.value++
+  } catch {
+    if (reset) comments.value = []
+    hasMoreComments.value = false
+  } finally {
+    loadingComments.value = false
   }
 }
 
-onMounted(async () => {
+const loadDetail = async () => {
+  const blogId = id.value
+  const mockBlog = mockBlogs.find((item) => item.id === blogId) || mockBlogs[0]
+  blog.value = mockEnabled ? mockBlog : null
+  likedUsers.value = []
+  following.value = false
   try {
-    blog.value = await getBlogDetail(id)
+    blog.value = await getBlogDetail(blogId)
   } catch {}
   try {
-    likedUsers.value = await getBlogLikes(id)
+    likedUsers.value = await getBlogLikes(blogId)
   } catch {}
-  await loadComments()
+  await loadComments(true)
   if (hasToken() && blog.value) {
     if (!userStore.user) {
       try {
@@ -61,7 +83,10 @@ onMounted(async () => {
       } catch {}
     }
   }
-})
+}
+
+onMounted(loadDetail)
+watch(id, loadDetail)
 
 const like = async () => {
   if (!blog.value) return
@@ -73,8 +98,8 @@ const like = async () => {
   blog.value.isLike = !old
   blog.value.liked += old ? -1 : 1
   try {
-    await toggleBlogLike(id)
-    likedUsers.value = await getBlogLikes(id)
+    await toggleBlogLike(id.value)
+    likedUsers.value = await getBlogLikes(id.value)
   } catch {
     blog.value.isLike = old
     blog.value.liked += old ? 1 : -1
@@ -110,11 +135,11 @@ const submitComment = async () => {
   }
   submittingComment.value = true
   try {
-    await createBlogComment({ blogId: id, content: trimmed })
+    await createBlogComment({ blogId: id.value, content: trimmed })
     commentText.value = ''
     blog.value.comments = (blog.value.comments || 0) + 1
     showSuccessToast('评论发布成功')
-    await loadComments()
+    await loadComments(true)
   } catch {
     // Error toast is already handled by request client.
   } finally {
@@ -146,7 +171,7 @@ const submitComment = async () => {
 
       <section class="article">
         <h1>{{ blog.title }}</h1>
-        <p>{{ blog.content }}</p>
+        <p style="white-space: pre-line">{{ formattedContent }}</p>
         <div class="article-images">
           <van-image
             v-for="image in images"
@@ -198,6 +223,19 @@ const submitComment = async () => {
             <small v-if="comment.createTime">{{ formatDate(comment.createTime) }}</small>
           </div>
         </div>
+        <van-button
+          v-if="hasMoreComments"
+          block
+          plain
+          round
+          size="small"
+          type="primary"
+          :loading="loadingComments"
+          style="margin-top: 12px"
+          @click="loadComments(false)"
+        >
+          加载更多评论
+        </van-button>
       </section>
 
       <section class="related-shop" v-if="blog.shopId">

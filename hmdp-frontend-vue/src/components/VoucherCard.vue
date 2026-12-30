@@ -6,11 +6,16 @@ import { formatPrice } from '@/utils/format'
 const props = defineProps<{ voucher: Voucher; loading?: boolean }>()
 defineEmits<{ seckill: [voucher: Voucher] }>()
 
+const isSeckill = computed(() => props.voucher.type === 1)
+
 const state = computed(() => {
+  if (!isSeckill.value) {
+    return { text: '到店核销', disabled: true }
+  }
   const now = Date.now()
   const begin = props.voucher.beginTime ? new Date(props.voucher.beginTime.replace(' ', 'T')).getTime() : 0
   const end = props.voucher.endTime ? new Date(props.voucher.endTime.replace(' ', 'T')).getTime() : Infinity
-  if ((props.voucher.stock ?? 1) <= 0) return { text: '已售罄', disabled: true }
+  if ((props.voucher.stock ?? 0) <= 0) return { text: '已售罄', disabled: true }
   if (now < begin) return { text: '未开始', disabled: true }
   if (now > end) return { text: '已结束', disabled: true }
   return { text: '立即抢购', disabled: false }
@@ -27,7 +32,8 @@ const state = computed(() => {
     <div class="voucher-main">
       <h3>{{ voucher.title }}</h3>
       <p>{{ voucher.subTitle || '全场通用 · 节假日可用' }}</p>
-      <span>剩余 {{ voucher.stock ?? 0 }} 张</span>
+      <span v-if="isSeckill">剩余 {{ voucher.stock ?? 0 }} 张</span>
+      <span v-else>普通优惠券 · 到店可用</span>
     </div>
     <van-button
       class="seckill-button"

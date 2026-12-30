@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showSuccessToast, showToast } from 'vant'
 import { sendCode } from '@/api/user'
@@ -8,10 +8,25 @@ import { useUserStore } from '@/stores/user'
 const router = useRouter()
 const route = useRoute()
 const userStore = useUserStore()
-const form = reactive({ phone: '13800138000', code: '123456' })
+const isDev = import.meta.env.DEV
+const form = reactive({
+  phone: isDev ? '13800138000' : '',
+  code: '',
+})
 const loading = ref(false)
 const countdown = ref(0)
-const canSend = computed(() => /^1\d{10}$/.test(form.phone) && countdown.value === 0)
+let timer: number | undefined
+const phoneRegex = /^1[3-9]\d{9}$/
+const canSend = computed(() => phoneRegex.test(form.phone) && countdown.value === 0)
+
+const clearCountdown = () => {
+  if (timer !== undefined) {
+    window.clearInterval(timer)
+    timer = undefined
+  }
+}
+
+onBeforeUnmount(clearCountdown)
 
 const requestCode = async () => {
   if (!canSend.value) return showToast('请输入正确手机号')
@@ -22,15 +37,17 @@ const requestCode = async () => {
     showToast('验证码发送失败，请确认后端和 Redis 已启动')
     return
   }
+  clearCountdown()
   countdown.value = 60
-  const timer = window.setInterval(() => {
+  timer = window.setInterval(() => {
     countdown.value--
-    if (countdown.value <= 0) window.clearInterval(timer)
+    if (countdown.value <= 0) clearCountdown()
   }, 1000)
 }
 
 const submit = async () => {
-  if (!/^1\d{10}$/.test(form.phone) || !form.code) return showToast('请完整填写登录信息')
+  if (!phoneRegex.test(form.phone)) return showToast('请输入正确手机号')
+  if (!/^\d{6}$/.test(form.code)) return showToast('请输入 6 位数字验证码')
   loading.value = true
   try {
     await userStore.login(form)

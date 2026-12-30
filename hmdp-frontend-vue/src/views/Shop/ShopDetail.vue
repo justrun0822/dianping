@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showFailToast, showLoadingToast, showSuccessToast, showToast } from 'vant'
 import VoucherCard from '@/components/VoucherCard.vue'
 import BlogCard from '@/components/BlogCard.vue'
-import { getShopBlogs } from '@/api/blog'
+import { getShopBlogs, toggleBlogLike } from '@/api/blog'
 import { getShopDetail } from '@/api/shop'
 import { getShopVouchers, pollVoucherOrderStatus, seckillVoucher } from '@/api/voucher'
 import { mockBlogs, mockShops, mockVouchers } from '@/mock/data'
@@ -14,28 +14,47 @@ import { mockEnabled } from '@/config/runtime'
 
 const route = useRoute()
 const router = useRouter()
-const id = Number(route.params.id)
-const mockShop = mockShops.find((item) => item.id === id) || mockShops[0]
-const shop = ref<Shop | null>(mockEnabled ? mockShop : null)
-const vouchers = ref<Voucher[]>(mockEnabled ? mockVouchers : [])
-const blogs = ref<Blog[]>(mockEnabled ? mockBlogs.filter((item) => item.shopId === id) : [])
+const id = computed(() => Number(route.params.id))
+const shop = ref<Shop | null>(null)
+const vouchers = ref<Voucher[]>([])
+const blogs = ref<Blog[]>([])
 const favorite = ref(false)
 const buying = ref<number>()
 const gallery = computed(() => shop.value ? splitImages(shop.value.images) : [])
 
-onMounted(async () => {
+const loadShopPage = async () => {
+  const shopId = id.value
+  const mockShop = mockShops.find((item) => item.id === shopId) || mockShops[0]
+  shop.value = mockEnabled ? mockShop : null
+  vouchers.value = mockEnabled ? mockVouchers : []
+  blogs.value = mockEnabled ? mockBlogs.filter((item) => item.shopId === shopId) : []
   try {
-    shop.value = await getShopDetail(id)
+    shop.value = await getShopDetail(shopId)
   } catch {}
   try {
-    vouchers.value = await getShopVouchers(id)
+    vouchers.value = await getShopVouchers(shopId)
   } catch {}
   try {
-    blogs.value = await getShopBlogs(id, 1)
+    blogs.value = await getShopBlogs(shopId, 1)
   } catch {
     if (mockEnabled && !blogs.value.length) blogs.value = mockBlogs.slice(0, 2)
   }
-})
+}
+
+onMounted(loadShopPage)
+watch(id, loadShopPage)
+
+const likeShopBlog = async (blog: Blog) => {
+  const previous = Boolean(blog.isLike)
+  blog.isLike = !previous
+  blog.liked += previous ? -1 : 1
+  try {
+    await toggleBlogLike(blog.id)
+  } catch {
+    blog.isLike = previous
+    blog.liked += previous ? 1 : -1
+  }
+}
 
 const buy = async (voucher: Voucher) => {
   buying.value = voucher.id
@@ -63,6 +82,8 @@ const buy = async (voucher: Voucher) => {
       toast.close()
       showToast(`订单 ${orderId} 已提交，请稍后查询结果`)
     }
+  } catch {
+    // Error toast is already displayed by request interceptor.
   } finally {
     buying.value = undefined
   }
@@ -91,8 +112,8 @@ const buy = async (voucher: Voucher) => {
       <div class="score-line">
         <strong>{{ formatScore(shop.score).toFixed(1) }}</strong>
         <van-rate :model-value="formatScore(shop.score)" readonly allow-half size="15" color="#ff9f1c" />
-        <span>{{ shop.comments }} 条评价</span>
-        <span>人均 ¥{{ shop.avgPrice }}</span>
+        <span>{{ shop.comments ?? 0 }} 条评价</span>
+        <span v-if="shop.avgPrice != null">人均 ¥{{ shop.avgPrice }}</span>
       </div>
       <div class="info-row">
         <van-icon name="location-o" />
@@ -103,9 +124,9 @@ const buy = async (voucher: Voucher) => {
         <van-icon name="clock-o" />
         <span>营业时间 {{ shop.openHours || '10:00-22:00' }}</span>
       </div>
-      <div class="info-row">
+      <div v-if="shop.phone" class="info-row">
         <van-icon name="phone-o" />
-        <span>{{ shop.phone || '0571-88886666' }}</span>
+        <span>{{ shop.phone }}</span>
         <b>拨打</b>
       </div>
     </section>
@@ -137,6 +158,7 @@ const buy = async (voucher: Voucher) => {
           :key="blog.id"
           :blog="blog"
           @click="router.push(`/blog/${blog.id}`)"
+          @like="likeShopBlog"
         />
       </div>
     </section>

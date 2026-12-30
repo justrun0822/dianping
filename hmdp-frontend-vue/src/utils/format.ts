@@ -9,12 +9,12 @@ export const formatPrice = (value?: number) => {
 }
 
 export const formatScore = (score?: number) => {
-  if (!score) return 4.8
+  if (score == null || score <= 0) return 0
   return score > 5 ? score / 10 : score
 }
 
 export const formatDistance = (distance?: number) => {
-  if (distance == null) return '1.2km'
+  if (distance == null || Number.isNaN(distance)) return ''
   return distance < 1000 ? `${Math.round(distance)}m` : `${(distance / 1000).toFixed(1)}km`
 }
 
