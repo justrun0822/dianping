@@ -17,9 +17,12 @@ hmdp:
   jwt:
     secret: ${JWT_SECRET}
     refresh-secret: ${JWT_REFRESH_SECRET}
-    refresh-cookie-secure: true
+    refresh-cookie-secure: ${JWT_REFRESH_COOKIE_SECURE:true}
   auth:
     log-verification-code: false
+  admin:
+    bootstrap-username: ${ADMIN_BOOTSTRAP_USERNAME:admin}
+    bootstrap-password: ${ADMIN_BOOTSTRAP_PASSWORD:}
   upload:
     directory: ${UPLOAD_DIR:/data/uploads}
   redisson:

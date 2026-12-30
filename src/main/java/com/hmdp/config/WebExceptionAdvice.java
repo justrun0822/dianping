@@ -1,15 +1,17 @@
 package com.hmdp.config;
 
 import com.hmdp.dto.Result;
+import com.hmdp.exception.RateLimitException;
+import com.hmdp.exception.RefreshTokenException;
+import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.web.bind.annotation.ExceptionHandler;
-import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
-import jakarta.validation.ConstraintViolationException;
-import com.hmdp.exception.RateLimitException;
-import com.hmdp.exception.RefreshTokenException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+import java.time.format.DateTimeParseException;
 
 @Slf4j
 @RestControllerAdvice
@@ -28,6 +30,12 @@ public class WebExceptionAdvice {
     public ResponseEntity<Result> handleConstraintViolation(ConstraintViolationException e) {
         return ResponseEntity.badRequest().body(
                 Result.error(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", e.getMessage()));
+    }
+
+    @ExceptionHandler(DateTimeParseException.class)
+    public ResponseEntity<Result> handleDateTimeParse(DateTimeParseException e) {
+        return ResponseEntity.badRequest().body(
+                Result.error(HttpStatus.BAD_REQUEST, "INVALID_ARGUMENT", "日期格式错误，应为 yyyy-MM-dd"));
     }
 
     @ExceptionHandler(RateLimitException.class)

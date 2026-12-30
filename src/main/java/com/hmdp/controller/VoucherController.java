@@ -19,24 +19,26 @@ public class VoucherController {
 
     /**
      * 新增普通券
-     * @param voucher 优惠券信息
+     * @param request 优惠券信息
      * @return 优惠券id
      */
     @PostMapping
     public Result addVoucher(@Valid @RequestBody VoucherRequest request) {
         Voucher voucher = BeanUtil.copyProperties(request, Voucher.class);
-        voucherService.addSeckillVoucher(voucher);
+        voucher.setType(0);
+        voucherService.save(voucher);
         return Result.ok(voucher.getId());
     }
 
     /**
      * 新增秒杀券
-     * @param voucher 优惠券信息，包含秒杀信息
+     * @param request 优惠券信息，包含秒杀信息
      * @return 优惠券id
      */
     @PostMapping("seckill")
     public Result addSeckillVoucher(@Valid @RequestBody VoucherRequest request) {
         Voucher voucher = BeanUtil.copyProperties(request, Voucher.class);
+        voucher.setType(1);
         voucherService.addSeckillVoucher(voucher);
         return Result.ok(voucher.getId());
     }

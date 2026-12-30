@@ -81,6 +81,11 @@ public class Blog implements Serializable {
     private Integer comments;
 
     /**
+     * 0=待审核, 1=已通过, 2=已驳回
+     */
+    private Integer status;
+
+    /**
      * 创建时间
      */
     private LocalDateTime createTime;

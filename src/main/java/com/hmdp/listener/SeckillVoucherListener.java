@@ -1,19 +1,23 @@
 package com.hmdp.listener;
 
 import cn.hutool.json.JSONUtil;
-import com.hmdp.entity.VoucherOrder;
 import com.hmdp.config.BusinessMetrics;
-import com.hmdp.exception.PermanentOrderException;
+import com.hmdp.entity.VoucherOrder;
 import com.hmdp.exception.LockBusyException;
+import com.hmdp.exception.PermanentOrderException;
 import com.hmdp.service.IVoucherOrderService;
 import com.rabbitmq.client.Channel;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
-import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.retry.support.RetryTemplate;
+import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 @Slf4j
 @Component
@@ -28,10 +32,20 @@ public class SeckillVoucherListener {
 
     private final IVoucherOrderService voucherOrderService;
     private final BusinessMetrics metrics;
+    private final long lockBusyBackoffMs;
 
     public SeckillVoucherListener(IVoucherOrderService voucherOrderService, BusinessMetrics metrics) {
+        this(voucherOrderService, metrics, 50L);
+    }
+
+    @Autowired
+    public SeckillVoucherListener(
+            IVoucherOrderService voucherOrderService,
+            BusinessMetrics metrics,
+            @Value("${hmdp.seckill.lock-busy-backoff-ms:50}") long lockBusyBackoffMs) {
         this.voucherOrderService = voucherOrderService;
         this.metrics = metrics;
+        this.lockBusyBackoffMs = Math.max(0L, lockBusyBackoffMs);
     }
 
     @RabbitListener(queues = "QA")
@@ -47,7 +61,10 @@ public class SeckillVoucherListener {
             channel.basicAck(deliveryTag, false);
         } catch (LockBusyException e) {
             metrics.seckillLockBusy();
-            log.info("Voucher-order lock is busy; message will be requeued");
+            log.info("Voucher-order lock is busy; backing off {}ms before requeue", lockBusyBackoffMs);
+            if (lockBusyBackoffMs > 0L) {
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(lockBusyBackoffMs));
+            }
             channel.basicNack(deliveryTag, false, true);
         } catch (PermanentOrderException e) {
             String body = new String(message.getBody(), StandardCharsets.UTF_8);

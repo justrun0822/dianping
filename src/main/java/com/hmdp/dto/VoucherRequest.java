@@ -16,7 +16,7 @@ public class VoucherRequest {
     private String title;
     @Size(max = 255)
     private String subTitle;
-    @NotBlank @Size(max = 2048)
+    @NotBlank @Size(max = 1024)
     private String rules;
     @NotNull @Min(1)
     private Long payValue;

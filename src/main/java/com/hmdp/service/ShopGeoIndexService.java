@@ -57,7 +57,8 @@ public class ShopGeoIndexService implements ApplicationRunner {
             final int batchSize = 1000;
             while (true) {
                 List<Shop> batch = shopMapper.selectList(new QueryWrapper<Shop>()
-                        .select("id", "type_id", "x", "y")
+                        .select("id", "type_id", "x", "y", "status")
+                        .and(w -> w.eq("status", 1).or().isNull("status"))
                         .gt("id", lastId)
                         .orderByAsc("id")
                         .last("limit " + batchSize));
@@ -117,7 +118,7 @@ public class ShopGeoIndexService implements ApplicationRunner {
     }
 
     public void add(Shop shop) {
-        if (!hasCoordinates(shop)) {
+        if (!hasCoordinates(shop) || Integer.valueOf(0).equals(shop.getStatus())) {
             return;
         }
         redisTemplate.opsForGeo().add(

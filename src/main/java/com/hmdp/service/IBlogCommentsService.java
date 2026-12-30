@@ -16,4 +16,6 @@ import com.baomidou.mybatisplus.extension.service.IService;
 public interface IBlogCommentsService extends IService<BlogComments> {
 
     Result saveComment(BlogCommentRequest request);
+
+    Result queryByBlogId(Long blogId, Integer current);
 }

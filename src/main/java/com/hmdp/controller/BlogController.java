@@ -1,23 +1,24 @@
 package com.hmdp.controller;
 
 
+import cn.hutool.core.bean.BeanUtil;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.hmdp.dto.BlogRequest;
 import com.hmdp.dto.Result;
 import com.hmdp.dto.UserDTO;
-import com.hmdp.dto.BlogRequest;
-import cn.hutool.core.bean.BeanUtil;
 import com.hmdp.entity.Blog;
 import com.hmdp.service.BlogHotRankService;
 import com.hmdp.service.IBlogService;
 import com.hmdp.utils.SystemConstants;
 import com.hmdp.utils.UserHolder;
-import org.springframework.web.bind.annotation.*;
-
-import lombok.RequiredArgsConstructor;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
+import lombok.RequiredArgsConstructor;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.*;
+
 import java.time.LocalDate;
 import java.util.List;
 
@@ -32,36 +33,27 @@ public class BlogController {
 
     @PostMapping
     public Result saveBlog(@Valid @RequestBody BlogRequest request) {
-       Blog blog = BeanUtil.copyProperties(request, Blog.class);
-       return blogService.saveBlog(blog);
+        Blog blog = BeanUtil.copyProperties(request, Blog.class);
+        return blogService.saveBlog(blog);
     }
 
     @PutMapping("/like/{id}")
     public Result likeBlog(@PathVariable("id") Long id) {
-        // 修改点赞数量
         return blogService.updateLike(id);
     }
 
     @GetMapping("/of/me")
     public Result queryMyBlog(@RequestParam(value = "current", defaultValue = "1") @Min(1) Integer current) {
-        // 获取登录用户
         UserDTO user = UserHolder.getUser();
-        // 根据用户查询
         Page<Blog> page = blogService.query()
                 .eq("user_id", user.getId()).page(new Page<>(current, SystemConstants.MAX_PAGE_SIZE));
-        // 获取当前页数据
         List<Blog> records = page.getRecords();
         return Result.ok(records);
     }
 
-    /**
-     * 分页查询
-     * @param current
-     * @return
-     */
     @GetMapping("/hot")
     public Result queryHotBlog(@RequestParam(value = "current", defaultValue = "1") @Min(1) Integer current) {
-       return blogService.queryHotBlog(current);
+        return blogService.queryHotBlog(current);
     }
 
     @GetMapping("/hot/rank")
@@ -73,38 +65,39 @@ public class BlogController {
                 blogHotRankService.rankKey(type, LocalDate.now()), current);
     }
 
-    /**
-     * 根据id查询
-     * @param id
-     * @return
-     */
     @GetMapping("/{id}")
-    public Result queryById(@PathVariable("id") Long id){
+    public Result queryById(@PathVariable("id") Long id) {
         return blogService.queryBlogById(id);
     }
 
     @GetMapping("/likes/{id}")
-    public Result queryBlogLikes(@PathVariable("id") Long id){
+    public Result queryBlogLikes(@PathVariable("id") Long id) {
         return blogService.queryBlogLikes(id);
+    }
+
+    @GetMapping("/of/shop/{shopId}")
+    public Result queryBlogOfShop(
+            @PathVariable("shopId") @Positive Long shopId,
+            @RequestParam(value = "current", defaultValue = "1") @Min(1) Integer current) {
+        return blogService.queryBlogOfShop(shopId, current);
     }
 
     @GetMapping("/of/user")
     public Result queryBlogByUserId(
-            @RequestParam(value = "current",defaultValue = "1") @Min(1) Integer currrent,
-            @RequestParam("id") Long id){
-        //根据用户查询
+            @RequestParam(value = "current", defaultValue = "1") @Min(1) Integer current,
+            @RequestParam("id") Long id) {
         Page<Blog> page = blogService.query()
-                .eq("user_id", id).page(new Page<>(currrent, SystemConstants.MAX_PAGE_SIZE));
-
-        //获取当前页数据
+                .eq("user_id", id)
+                .and(w -> w.eq("status", 1).or().isNull("status"))
+                .page(new Page<>(current, SystemConstants.MAX_PAGE_SIZE));
         List<Blog> records = page.getRecords();
         return Result.ok(records);
     }
+
     @GetMapping("/of/follow")
     public Result queryBlogOfFollow(
-            @RequestParam("lastId") Long max,
-            @RequestParam(value = "offset",defaultValue = "0") Integer offset){
-        return blogService.quertBlogOfFollow(max,offset);
-
+            @RequestParam("lastId") @Min(0) Long max,
+            @RequestParam(value = "offset", defaultValue = "0") @Min(0) Integer offset) {
+        return blogService.queryBlogOfFollow(max, offset);
     }
 }

@@ -3,9 +3,13 @@ package com.hmdp.service;
 import com.hmdp.exception.RefreshTokenException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.core.env.PropertySource;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 import java.time.Duration;
@@ -107,5 +111,23 @@ class RefreshTokenServiceTest {
         MockHttpServletResponse clearedResponse = new MockHttpServletResponse();
         cookies.clear(clearedResponse);
         assertTrue(clearedResponse.getHeader("Set-Cookie").contains("Max-Age=0"));
+    }
+
+    @Test
+    void prodConfigDefaultsRefreshCookieSecureToTrueAndAllowsEnvOverride() throws Exception {
+        YamlPropertySourceLoader loader = new YamlPropertySourceLoader();
+        List<PropertySource<?>> sources = loader.load(
+                "application-prod", new ClassPathResource("application-prod.yaml"));
+
+        MockEnvironment defaultEnv = new MockEnvironment();
+        sources.forEach(source -> defaultEnv.getPropertySources().addLast(source));
+        assertEquals(Boolean.TRUE,
+                defaultEnv.getProperty("hmdp.jwt.refresh-cookie-secure", Boolean.class));
+
+        MockEnvironment perfEnv = new MockEnvironment()
+                .withProperty("JWT_REFRESH_COOKIE_SECURE", "false");
+        sources.forEach(source -> perfEnv.getPropertySources().addLast(source));
+        assertEquals(Boolean.FALSE,
+                perfEnv.getProperty("hmdp.jwt.refresh-cookie-secure", Boolean.class));
     }
 }

@@ -8,11 +8,13 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 
-/** Writes and clears the browser-only refresh-token cookie. */
+/** Writes and clears the browser-only refresh-token cookies for C-end and Admin portals. */
 @Component
 public class RefreshTokenCookieService {
 
     public static final String COOKIE_NAME = "hmdp_refresh";
+    public static final String ADMIN_COOKIE_NAME = "hmdp_admin_refresh";
+    private static final String ADMIN_COOKIE_PATH = "/api/admin";
 
     private final boolean secure;
     private final String path;
@@ -25,19 +27,28 @@ public class RefreshTokenCookieService {
     }
 
     public void write(HttpServletResponse response, String token, long maxAgeSeconds) {
-        add(response, token, Duration.ofSeconds(maxAgeSeconds));
+        add(response, COOKIE_NAME, path, token, Duration.ofSeconds(maxAgeSeconds));
     }
 
     public void clear(HttpServletResponse response) {
-        add(response, "", Duration.ZERO);
+        add(response, COOKIE_NAME, path, "", Duration.ZERO);
     }
 
-    private void add(HttpServletResponse response, String value, Duration maxAge) {
-        ResponseCookie cookie = ResponseCookie.from(COOKIE_NAME, value)
+    public void writeAdmin(HttpServletResponse response, String token, long maxAgeSeconds) {
+        add(response, ADMIN_COOKIE_NAME, ADMIN_COOKIE_PATH, token, Duration.ofSeconds(maxAgeSeconds));
+    }
+
+    public void clearAdmin(HttpServletResponse response) {
+        add(response, ADMIN_COOKIE_NAME, ADMIN_COOKIE_PATH, "", Duration.ZERO);
+    }
+
+    private void add(HttpServletResponse response, String cookieName, String cookiePath,
+                     String value, Duration maxAge) {
+        ResponseCookie cookie = ResponseCookie.from(cookieName, value)
                 .httpOnly(true)
                 .secure(secure)
                 .sameSite("Strict")
-                .path(path)
+                .path(cookiePath)
                 .maxAge(maxAge)
                 .build();
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());

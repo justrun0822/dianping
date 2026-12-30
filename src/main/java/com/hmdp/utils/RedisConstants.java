@@ -63,6 +63,7 @@ public final class RedisConstants {
 
     /** 秒杀库存 Key：seckill:stock:{voucherId}。 */
     public static final String SECKILL_STOCK_KEY = "seckill:stock:";
+    public static final String SECKILL_WINDOW_KEY = "seckill:window:";
 
     /** 秒杀一人一单资格 Key：seckill:order-map:{voucherId}。 */
     public static final String SECKILL_ORDER_MAP_KEY = "seckill:order-map:";

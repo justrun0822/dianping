@@ -11,11 +11,16 @@ import com.hmdp.utils.RedisConstants;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import lombok.RequiredArgsConstructor;
+import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
 
 import static com.hmdp.utils.RedisConstants.SECKILL_STOCK_KEY;
+import static com.hmdp.utils.RedisConstants.SECKILL_WINDOW_KEY;
 
 /**
  * <p>
@@ -42,6 +47,16 @@ public class VoucherServiceImpl extends ServiceImpl<VoucherMapper, Voucher> impl
     @Override
     @Transactional
     public void addSeckillVoucher(Voucher voucher) {
+        if (voucher.getStock() == null || voucher.getStock() < 0) {
+            throw new IllegalArgumentException("秒杀券库存不能为空且不能为负数");
+        }
+        if (voucher.getBeginTime() == null || voucher.getEndTime() == null) {
+            throw new IllegalArgumentException("秒杀券生效与失效时间不能为空");
+        }
+        if (voucher.getEndTime().isBefore(voucher.getBeginTime())) {
+            throw new IllegalArgumentException("秒杀券失效时间不能早于生效时间");
+        }
+        voucher.setType(1);
         // 保存优惠券
         save(voucher);
         // 保存秒杀信息
@@ -51,8 +66,28 @@ public class VoucherServiceImpl extends ServiceImpl<VoucherMapper, Voucher> impl
         seckillVoucher.setBeginTime(voucher.getBeginTime());
         seckillVoucher.setEndTime(voucher.getEndTime());
         seckillVoucherService.save(seckillVoucher);
-        //保存秒杀得库存到redis
-        stringRedisTemplate.opsForValue().set(SECKILL_STOCK_KEY +voucher.getId(),voucher.getStock().toString());
-
+        // 事务提交后再写入 Redis 库存和活动时间窗口，避免数据库回滚时残留脏数据。
+        String stockKey = SECKILL_STOCK_KEY + voucher.getId();
+        String stockValue = voucher.getStock().toString();
+        String windowKey = SECKILL_WINDOW_KEY + voucher.getId();
+        long beginMillis = voucher.getBeginTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        long endMillis = voucher.getEndTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        Map<String, String> window = Map.of(
+                "beginTime", String.valueOf(beginMillis),
+                "endTime", String.valueOf(endMillis));
+        Runnable syncRedis = () -> {
+            stringRedisTemplate.opsForValue().set(stockKey, stockValue);
+            stringRedisTemplate.opsForHash().putAll(windowKey, window);
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    syncRedis.run();
+                }
+            });
+        } else {
+            syncRedis.run();
+        }
     }
 }

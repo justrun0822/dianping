@@ -8,11 +8,18 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
 @Configuration
 public class SecurityConfig {
+
+    @Bean
+    public PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
 
     @Bean
     public SecurityFilterChain securityFilterChain(
@@ -37,16 +44,19 @@ public class SecurityConfig {
                                         "FORBIDDEN", "没有访问权限")))
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers(HttpMethod.POST,
-                                "/user/code", "/user/login", "/user/refresh").permitAll()
+                                "/user/code", "/user/login", "/user/refresh",
+                                "/admin/login", "/admin/refresh").permitAll()
                         .requestMatchers(HttpMethod.GET,
                                 "/shop/**",
                                 "/shop-type/**",
-                                 "/voucher/list/**",
-                                 "/blog/hot",
-                                 "/blog/hot/rank",
-                                 "/blog/{id}",
+                                "/voucher/list/**",
+                                "/blog/hot",
+                                "/blog/hot/rank",
+                                "/blog/{id}",
                                 "/blog/likes/**",
                                 "/blog/of/user",
+                                "/blog/of/shop/**",
+                                "/blog-comments/blog/**",
                                 "/user/{id}",
                                 "/user/info/**",
                                 "/actuator/health/**",
@@ -55,9 +65,11 @@ public class SecurityConfig {
                                 "/swagger-ui.html",
                                 "/imgs/**",
                                 "/uploads/**").permitAll()
+                        .requestMatchers("/admin/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/shop", "/voucher", "/voucher/seckill")
                                 .hasRole("ADMIN")
                         .requestMatchers(HttpMethod.PUT, "/shop").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/user/uv/count").hasRole("ADMIN")
                         .requestMatchers("/actuator/prometheus").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);

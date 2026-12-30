@@ -211,7 +211,9 @@ public class CacheClient {
         String json = stringRedisTemplate.opsForValue().get(key);
         if (StrUtil.isNotBlank(json)) {
             metrics.cacheRedisHit();
-            return JSONUtil.toBean(json, type);
+            R value = JSONUtil.toBean(json, type);
+            localCache.put(key, value);
+            return value;
         }
 
         // json != null 表示 Redis 中确实存在 Key，只是值为空字符串。

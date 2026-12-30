@@ -1,15 +1,21 @@
 package com.hmdp.controller;
 
+import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.hmdp.dto.Result;
 import com.hmdp.dto.ShopRequest;
-import cn.hutool.core.bean.BeanUtil;
 import com.hmdp.entity.Shop;
 import com.hmdp.service.IShopService;
 import com.hmdp.service.ShopGeoIndexService;
 import com.hmdp.utils.RedisBloomFilter;
 import com.hmdp.utils.SystemConstants;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+import lombok.RequiredArgsConstructor;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -18,12 +24,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.validation.annotation.Validated;
-import jakarta.validation.Valid;
-import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotNull;
-
-import lombok.RequiredArgsConstructor;
 
 /**
  * 店铺接口入口。
@@ -49,7 +49,7 @@ public class ShopController {
      * 查询店铺详情。
      *
      * <p>Controller 不直接操作缓存，具体流程由 ShopServiceImpl 负责。
-    */
+     */
     @GetMapping("/{id}")
     public Result queryShopById(@PathVariable("id") Long id)
             throws InterruptedException {
@@ -65,6 +65,18 @@ public class ShopController {
     @PostMapping
     public Result saveShop(@Valid @RequestBody ShopRequest request) {
         Shop shop = BeanUtil.copyProperties(request, Shop.class);
+        if (shop.getImages() == null) {
+            shop.setImages("");
+        }
+        if (shop.getSold() == null) {
+            shop.setSold(0);
+        }
+        if (shop.getComments() == null) {
+            shop.setComments(0);
+        }
+        if (shop.getScore() == null) {
+            shop.setScore(0);
+        }
         shopService.save(shop);
         redisBloomFilter.addShop(shop.getId());
         shopGeoIndexService.add(shop);
@@ -92,8 +104,9 @@ public class ShopController {
             @RequestParam("typeId") @NotNull Integer typeId,
             @RequestParam(value = "current", defaultValue = "1") @Min(1) Integer current,
             @RequestParam(value = "x", required = false) Double x,
-            @RequestParam(value = "y", required = false) Double y) {
-        return shopService.queryShopByType(typeId, current, x, y);
+            @RequestParam(value = "y", required = false) Double y,
+            @RequestParam(value = "distance", defaultValue = "5000") @Min(100) @Max(50000) Double distance) {
+        return shopService.queryShopByType(typeId, current, x, y, distance);
     }
 
     /**
@@ -106,6 +119,7 @@ public class ShopController {
             @RequestParam(value = "name", required = false) String name,
             @RequestParam(value = "current", defaultValue = "1") @Min(1) Integer current) {
         Page<Shop> page = shopService.query()
+                .and(w -> w.eq("status", 1).or().isNull("status"))
                 .like(StrUtil.isNotBlank(name), "name", name)
                 .page(new Page<>(current, SystemConstants.MAX_PAGE_SIZE));
         return Result.ok(page.getRecords());

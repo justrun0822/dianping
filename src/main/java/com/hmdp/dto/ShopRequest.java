@@ -15,7 +15,7 @@ public class ShopRequest {
     private String name;
     @NotNull
     private Long typeId;
-    @Size(max = 2048)
+    @Size(max = 1024)
     private String images;
     @Size(max = 128)
     private String area;
@@ -27,8 +27,12 @@ public class ShopRequest {
     private Double y;
     @PositiveOrZero
     private Long avgPrice;
+    @PositiveOrZero
+    private Integer sold;
+    @PositiveOrZero
+    private Integer comments;
     @Min(0) @Max(50)
     private Integer score;
-    @Size(max = 64)
+    @Size(max = 32)
     private String openHours;
 }

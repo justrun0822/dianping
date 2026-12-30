@@ -133,4 +133,27 @@ class CacheClientTest {
         assertEquals("fresh", ((Shop) local.getIfPresent(key)).getName());
         verify(database, times(1)).apply(3L);
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void passThroughRedisHitPopulatesLocalCache() {
+        String key = RedisConstants.CACHE_SHOP_KEY + 9L;
+        Shop cached = new Shop().setId(9L).setName("redis-hit");
+        when(values.get(key)).thenReturn(JSONUtil.toJsonStr(cached));
+        Function<Long, Shop> database = mock(Function.class);
+
+        Shop first = cacheClient.queryWithPassThrough(
+                RedisConstants.CACHE_SHOP_KEY, 9L, Shop.class,
+                database, 30L, TimeUnit.MINUTES);
+        Shop second = cacheClient.queryWithPassThrough(
+                RedisConstants.CACHE_SHOP_KEY, 9L, Shop.class,
+                database, 30L, TimeUnit.MINUTES);
+
+        assertEquals("redis-hit", first.getName());
+        assertEquals("redis-hit", second.getName());
+        verify(metrics).cacheRedisHit();
+        verify(metrics).cacheLocalHit();
+        verify(values, times(1)).get(key);
+        verify(database, never()).apply(9L);
+    }
 }

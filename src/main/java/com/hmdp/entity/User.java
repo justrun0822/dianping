@@ -48,6 +48,9 @@ public class User implements Serializable {
     /** USER or ADMIN. */
     private String role = "USER";
 
+    /** 1=正常, 0=已禁用 */
+    private Integer status = 1;
+
     /**
      * 创建时间
      */

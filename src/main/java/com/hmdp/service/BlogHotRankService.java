@@ -17,6 +17,7 @@ import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import static com.hmdp.utils.RedisConstants.BLOG_HOT_BASE_SCORE;
 import static com.hmdp.utils.RedisConstants.BLOG_HOT_COMMENT_WEIGHT;
@@ -32,6 +33,9 @@ public class BlogHotRankService {
     private static final String DAY_PREFIX = "day";
     private static final String WEEK_PREFIX = "week";
     private static final String MONTH_PREFIX = "month";
+    private static final long DAY_RANK_TTL_DAYS = 7L;
+    private static final long WEEK_RANK_TTL_DAYS = 35L;
+    private static final long MONTH_RANK_TTL_DAYS = 90L;
 
     private final BlogMapper blogMapper;
     private final StringRedisTemplate stringRedisTemplate;
@@ -42,16 +46,23 @@ public class BlogHotRankService {
         if (blog == null) {
             return;
         }
-        double score = calculateHotScore(blog);
         LocalDate today = LocalDate.now();
+        if (blog.getStatus() != null && blog.getStatus() != 1) {
+            String member = blog.getId().toString();
+            stringRedisTemplate.opsForZSet().remove(rankKey(ResultType.DAY, today), member);
+            stringRedisTemplate.opsForZSet().remove(rankKey(ResultType.WEEK, today), member);
+            stringRedisTemplate.opsForZSet().remove(rankKey(ResultType.MONTH, today), member);
+            return;
+        }
+        double score = calculateHotScore(blog);
         if (isToday(blog.getCreateTime())) {
-            writeScore(rankKey(ResultType.DAY, today), blog.getId(), score);
+            writeScore(rankKey(ResultType.DAY, today), blog.getId(), score, DAY_RANK_TTL_DAYS);
         }
         if (isThisWeek(blog.getCreateTime())) {
-            writeScore(rankKey(ResultType.WEEK, today), blog.getId(), score);
+            writeScore(rankKey(ResultType.WEEK, today), blog.getId(), score, WEEK_RANK_TTL_DAYS);
         }
         if (isThisMonth(blog.getCreateTime())) {
-            writeScore(rankKey(ResultType.MONTH, today), blog.getId(), score);
+            writeScore(rankKey(ResultType.MONTH, today), blog.getId(), score, MONTH_RANK_TTL_DAYS);
         }
     }
 
@@ -118,7 +129,8 @@ public class BlogHotRankService {
         final int batchSize = 1000;
         while (true) {
             List<Blog> blogs = blogMapper.selectList(new QueryWrapper<Blog>()
-                    .select("id", "liked", "comments", "create_time")
+                    .select("id", "liked", "comments", "create_time", "status")
+                    .and(w -> w.eq("status", 1).or().isNull("status"))
                     .gt("id", lastId)
                     .orderByAsc("id")
                     .last("limit " + batchSize));
@@ -147,13 +159,14 @@ public class BlogHotRankService {
                 break;
             }
         }
-        promote(temporaryDayKey, stableDayKey);
-        promote(temporaryWeekKey, stableWeekKey);
-        promote(temporaryMonthKey, stableMonthKey);
+        promote(temporaryDayKey, stableDayKey, DAY_RANK_TTL_DAYS);
+        promote(temporaryWeekKey, stableWeekKey, WEEK_RANK_TTL_DAYS);
+        promote(temporaryMonthKey, stableMonthKey, MONTH_RANK_TTL_DAYS);
     }
 
-    private void writeScore(String key, Long blogId, double score) {
+    private void writeScore(String key, Long blogId, double score, long ttlDays) {
         stringRedisTemplate.opsForZSet().add(key, blogId.toString(), score);
+        stringRedisTemplate.expire(key, ttlDays, TimeUnit.DAYS);
     }
 
     private Blog loadBlog(Long blogId) {
@@ -166,9 +179,10 @@ public class BlogHotRankService {
         return score == null ? 0D : score;
     }
 
-    private void promote(String temporaryKey, String stableKey) {
+    private void promote(String temporaryKey, String stableKey, long ttlDays) {
         if (Boolean.TRUE.equals(stringRedisTemplate.hasKey(temporaryKey))) {
             stringRedisTemplate.rename(temporaryKey, stableKey);
+            stringRedisTemplate.expire(stableKey, ttlDays, TimeUnit.DAYS);
         } else {
             stringRedisTemplate.delete(stableKey);
         }

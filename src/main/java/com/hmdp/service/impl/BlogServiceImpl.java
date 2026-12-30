@@ -26,6 +26,7 @@ import org.springframework.stereotype.Service;
 import lombok.RequiredArgsConstructor;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -58,6 +59,7 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
     public Result queryHotBlog(Integer current) {
         // 根据数据库点赞数查询，保留现有热榜接口行为
         Page<Blog> page = query()
+                .and(w -> w.eq("status", 1).or().isNull("status"))
                 .orderByDesc("liked")
                 .page(new Page<>(current, SystemConstants.MAX_PAGE_SIZE));
         List<Blog> records = page.getRecords();
@@ -88,11 +90,15 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
             return Result.ok(Collections.emptyList());
         }
 
-        Map<Long, Double> scoreMap = tuples.stream()
-                .filter(tuple -> tuple.getValue() != null && !tuple.getValue().isBlank())
-                .collect(Collectors.toMap(
-                        tuple -> Long.valueOf(tuple.getValue()),
-                        tuple -> tuple.getScore() == null ? 0D : tuple.getScore()));
+        Map<Long, Double> scoreMap = new LinkedHashMap<>();
+        for (ZSetOperations.TypedTuple<String> tuple : tuples) {
+            if (tuple.getValue() == null || tuple.getValue().isBlank()) {
+                continue;
+            }
+            scoreMap.putIfAbsent(
+                    Long.valueOf(tuple.getValue()),
+                    tuple.getScore() == null ? 0D : tuple.getScore());
+        }
 
         List<Long> ids = new ArrayList<>(scoreMap.keySet());
         if (ids.isEmpty()) {
@@ -103,7 +109,10 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         List<Blog> blogs = query()
                 .in("id", ids)
                 .last("order by field(id," + idStr + ")")
-                .list();
+                .list()
+                .stream()
+                .filter(blog -> blog.getStatus() == null || blog.getStatus() == 1)
+                .collect(Collectors.toList());
         fillBlogUsers(blogs);
         blogs.forEach(blog -> {
             isBlogLiked(blog);
@@ -189,10 +198,27 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
     }
 
     @Override
+    public Result queryBlogOfShop(Long shopId, Integer current) {
+        int safePage = current == null || current < 1 ? 1 : current;
+        Page<Blog> page = query()
+                .eq("shop_id", shopId)
+                .and(w -> w.eq("status", 1).or().isNull("status"))
+                .orderByDesc("liked", "create_time")
+                .page(new Page<>(safePage, SystemConstants.MAX_PAGE_SIZE));
+        List<Blog> records = page.getRecords();
+        fillBlogUsers(records);
+        records.forEach(this::isBlogLiked);
+        return Result.ok(records);
+    }
+
+    @Override
     public Result saveBlog(Blog blog) {
         // 获取登录用户
         UserDTO user = UserHolder.getUser();
         blog.setUserId(user.getId());
+        if (blog.getStatus() == null) {
+            blog.setStatus(1);
+        }
         // 保存探店博文
         boolean isSuccess = save(blog);
         if(!isSuccess){
@@ -206,15 +232,21 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
     }
 
     @Override
-    public Result quertBlogOfFollow(Long max, Integer offset) {
+    public Result queryBlogOfFollow(Long max, Integer offset) {
         //1.获取当前用户
         Long userId = UserHolder.getUser().getId();
+        long safeMax = max == null || max < 0 ? System.currentTimeMillis() : max;
+        int safeOffset = offset == null || offset < 0 ? 0 : offset;
         //2.查询收件箱  zrevrangebyscore key  min max limit offset count
         String key=FEED_KEY+userId;
         Set<ZSetOperations.TypedTuple<String>> typedTuples = stringRedisTemplate.opsForZSet()
-                .reverseRangeByScoreWithScores(key, 0, max, offset, 2);
+                .reverseRangeByScoreWithScores(key, 0, safeMax, safeOffset, 2);
         if(typedTuples==null||typedTuples.isEmpty()){
-            return Result.ok();
+            ScrollResult empty = new ScrollResult();
+            empty.setList(Collections.emptyList());
+            empty.setMinTime(safeMax);
+            empty.setOffset(0);
+            return Result.ok(empty);
         }
         //3.解析数据：blogId,minTime时间戳),offset
         List<Long> ids=new ArrayList<>(typedTuples.size());
@@ -254,8 +286,16 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         //1.查询blog
         Blog blog = getById(id);
         //2.查询blog关联的对象
-        if(blog==null){
-            return Result.fail("博客不存在");
+        if (blog == null) {
+            return Result.notFound("博客不存在");
+        }
+        if (blog.getStatus() != null && blog.getStatus() != 1) {
+            UserDTO current = UserHolder.getUser();
+            boolean visibleToCurrent = current != null && (
+                    current.getId().equals(blog.getUserId()) || "ADMIN".equals(current.getRole()));
+            if (!visibleToCurrent) {
+                return Result.notFound("博客不存在");
+            }
         }
         queryBlogUser(blog);
         //3.查询blog是否点赞

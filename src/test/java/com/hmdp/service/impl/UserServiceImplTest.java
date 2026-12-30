@@ -48,4 +48,26 @@ class UserServiceImplTest {
         verify(values).bitField(eq("sign:42:202609"), any(BitFieldSubCommands.class));
         verify(values).bitField(eq("sign:42:202608"), any(BitFieldSubCommands.class));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void signMonthDaysDecodesSignedDayNumbersFromMonthBitmap() {
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        ValueOperations<String, String> values = mock(ValueOperations.class);
+        when(redis.opsForValue()).thenReturn(values);
+        // September has 30 days: bits for day 1 (MSB), day 2, and day 30 (LSB)
+        long bits = (1L << 29) | (1L << 28) | 1L;
+        when(values.bitField(eq("sign:42:202609"), any(BitFieldSubCommands.class)))
+                .thenReturn(List.of(bits));
+
+        UserServiceImpl service = new UserServiceImpl(
+                redis, mock(JwtService.class), mock(VerificationCodeRateLimiter.class));
+        UserDTO user = new UserDTO();
+        user.setId(42L);
+        UserHolder.saveUser(user);
+
+        Result result = service.signMonthDays(LocalDate.of(2026, 9, 15));
+
+        assertEquals(List.of(1, 2, 30), result.getData());
+    }
 }

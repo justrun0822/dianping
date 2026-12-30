@@ -70,6 +70,10 @@ hmdp:
     refresh-cookie-path: ${JWT_REFRESH_COOKIE_PATH:/api/user}
   security:
     bootstrap-admin-phone: ${ADMIN_PHONE:}
+  admin:
+    bootstrap-username: ${ADMIN_BOOTSTRAP_USERNAME:admin}
+    # 仅供本地开发环境一键启动管理后台；生产环境必须显式通过环境变量注入强口令。
+    bootstrap-password: ${ADMIN_BOOTSTRAP_PASSWORD:admin123}
   auth:
     log-verification-code: ${LOG_VERIFICATION_CODE:true}
   upload:

@@ -11,8 +11,8 @@ public class BlogRequest {
     private Long shopId;
     @NotBlank @Size(max = 128)
     private String title;
-    @NotBlank @Size(max = 4096)
+    @NotBlank @Size(max = 2048)
     private String images;
-    @NotBlank @Size(max = 10000)
+    @NotBlank @Size(max = 2048)
     private String content;
 }

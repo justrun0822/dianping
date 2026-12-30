@@ -42,6 +42,11 @@ public class ShopType implements Serializable {
     private Integer sort;
 
     /**
+     * 1=正常, 0=已禁用
+     */
+    private Integer status;
+
+    /**
      * 创建时间
      */
     @JsonIgnore

@@ -27,6 +27,7 @@ import java.time.LocalDateTime;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -132,6 +133,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         if (user == null) {
             user = createUserWithPhone(phone);
         }
+        if (Integer.valueOf(0).equals(user.getStatus())) {
+            return Result.fail("该账号已被禁用");
+        }
 
         if ("USER".equals(user.getRole())
                 && phone.equals(bootstrapAdminPhone)
@@ -175,6 +179,32 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
     @Override
     public Result signCount() {
         return signCount(LocalDate.now());
+    }
+
+    @Override
+    public Result signMonthDays() {
+        return signMonthDays(LocalDate.now());
+    }
+
+    /** Visible for deterministic month-calendar tests. */
+    Result signMonthDays(LocalDate today) {
+        Long userId = UserHolder.getUser().getId();
+        YearMonth month = YearMonth.from(today);
+        int daysInMonth = month.lengthOfMonth();
+        String key = USER_SIGN_KEY + userId + month.format(DateTimeFormatter.ofPattern(":yyyyMM"));
+        List<Long> result = stringRedisTemplate.opsForValue()
+                .bitField(key, BitFieldSubCommands.create()
+                        .get(BitFieldSubCommands.BitFieldType.unsigned(daysInMonth))
+                        .valueAt(0));
+        long bits = result == null || result.isEmpty() || result.get(0) == null
+                ? 0L : result.get(0);
+        List<Integer> signedDays = new ArrayList<>();
+        for (int day = 1; day <= daysInMonth; day++) {
+            if (((bits >>> (daysInMonth - day)) & 1L) == 1L) {
+                signedDays.add(day);
+            }
+        }
+        return Result.ok(signedDays);
     }
 
     /** Visible for deterministic month-boundary tests. */

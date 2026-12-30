@@ -4,6 +4,7 @@ import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.dto.Result;
 import com.hmdp.dto.VoucherOrderStatusDTO;
+import com.hmdp.entity.SeckillVoucher;
 import com.hmdp.entity.VoucherOrder;
 import com.hmdp.exception.PermanentOrderException;
 import com.hmdp.exception.LockBusyException;
@@ -21,14 +22,16 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.amqp.core.MessageDeliveryMode;
 import org.redisson.api.RLock;
 
 import lombok.RequiredArgsConstructor;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -89,6 +92,7 @@ public class VoucherOrderServiceImpl
     private final RedisIdWorker redisIdWorker;
     private final StringRedisTemplate stringRedisTemplate;
     private final DistributedLockManager distributedLockManager;
+    private final TransactionTemplate transactionTemplate;
 
     /**
      * 接收秒杀请求并异步创建订单。
@@ -115,23 +119,22 @@ public class VoucherOrderServiceImpl
          * Lua 脚本在 Redis 单线程执行模型下具有原子性，能够避免“先查库存再扣库存”
          * 产生竞态条件。当前脚本虽然接收 orderId，但暂未在脚本中使用该参数。
          */
-        Long result = stringRedisTemplate.execute(
-                SECKILL_SCRIPT,
-                Collections.emptyList(),
-                voucherId.toString(),
-                userId.toString(),
-                String.valueOf(orderId),
-                String.valueOf(System.currentTimeMillis())
-        );
+        long nowMillis = System.currentTimeMillis();
+        Long result = executeSeckillScript(voucherId, userId, orderId, nowMillis);
+        if (result != null && result.intValue() == -2) {
+            if (ensureSeckillWindowLoaded(voucherId)) {
+                result = executeSeckillScript(voucherId, userId, orderId, System.currentTimeMillis());
+            }
+        }
 
         /*
          * 脚本返回码约定：
          *  0：预扣成功，可以发送订单消息；
          *  1：Redis 库存不足；
          *  2：用户已存在于该优惠券的已购集合中；
-         * -1：库存 Key 不存在，通常表示秒杀库存尚未初始化。
-         *
-         * execute() 理论上也可能因 Redis 异常返回 null，这里统一按未知失败处理。
+         *  3：秒杀尚未开始；
+         *  4：秒杀已经结束；
+         * -1 / -2：库存或时间窗口尚未初始化。
          */
         int code = result == null ? -1 : result.intValue();
 
@@ -141,6 +144,12 @@ public class VoucherOrderServiceImpl
             }
             if (code == 2) {
                 return Result.fail("不能重复下单");
+            }
+            if (code == 3) {
+                return Result.fail("秒杀尚未开始");
+            }
+            if (code == 4) {
+                return Result.fail("秒杀已经结束");
             }
             return Result.fail("秒杀库存尚未初始化");
         }
@@ -158,6 +167,32 @@ public class VoucherOrderServiceImpl
                     orderId, e);
         }
         return Result.ok(orderId);
+    }
+
+    private Long executeSeckillScript(Long voucherId, Long userId, long orderId, long nowMillis) {
+        return stringRedisTemplate.execute(
+                SECKILL_SCRIPT,
+                Collections.emptyList(),
+                voucherId.toString(),
+                userId.toString(),
+                String.valueOf(orderId),
+                String.valueOf(nowMillis)
+        );
+    }
+
+    private boolean ensureSeckillWindowLoaded(Long voucherId) {
+        SeckillVoucher voucher = seckillVoucherService.getById(voucherId);
+        if (voucher == null || voucher.getBeginTime() == null || voucher.getEndTime() == null) {
+            return false;
+        }
+        long beginMillis = voucher.getBeginTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        long endMillis = voucher.getEndTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        stringRedisTemplate.opsForHash().putAll(
+                RedisConstants.SECKILL_WINDOW_KEY + voucherId,
+                Map.of(
+                        "beginTime", String.valueOf(beginMillis),
+                        "endTime", String.valueOf(endMillis)));
+        return true;
     }
 
     private void publishReservation(VoucherOrder order) {
@@ -220,7 +255,6 @@ public class VoucherOrderServiceImpl
      * @param voucherOrder RabbitMQ 消息反序列化得到的订单
      */
     @Override
-    @Transactional
     public void createVoucherOrder(VoucherOrder voucherOrder) {
         RLock lock = distributedLockManager.getLock(
                 "lock:order:" + voucherOrder.getVoucherId() + ":" + voucherOrder.getUserId());
@@ -236,7 +270,8 @@ public class VoucherOrderServiceImpl
             throw new LockBusyException("Voucher-order lock is busy");
         }
         try {
-            createVoucherOrderWhileLocked(voucherOrder);
+            transactionTemplate.executeWithoutResult(
+                    status -> createVoucherOrderWhileLocked(voucherOrder));
         } finally {
             if (lock.isHeldByCurrentThread()) {
                 lock.unlock();
@@ -286,13 +321,16 @@ public class VoucherOrderServiceImpl
              * “stock > 0”判断与扣减由一条 SQL 原子完成。多个消费者并发时，数据库
              * 会保证库存最低只能减到 0，从而防止 MySQL 层面的超卖。
              */
+        LocalDateTime now = LocalDateTime.now();
         boolean stockUpdated = seckillVoucherService.update()
                     .setSql("stock = stock - 1")
                     .eq("voucher_id", voucherOrder.getVoucherId())
                     .gt("stock", 0)
+                    .le("begin_time", now)
+                    .ge("end_time", now)
                     .update();
         if (!stockUpdated) {
-            throw new PermanentOrderException("Database stock is insufficient");
+            throw new PermanentOrderException("Database stock is insufficient or seckill is not active");
         }
 
             /*
@@ -309,12 +347,16 @@ public class VoucherOrderServiceImpl
             }
         }
 
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                markReservation(voucherOrder.getId(), "SUCCEEDED");
-            }
-        });
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    markReservation(voucherOrder.getId(), "SUCCEEDED");
+                }
+            });
+        } else {
+            markReservation(voucherOrder.getId(), "SUCCEEDED");
+        }
     }
 
     /**

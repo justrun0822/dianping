@@ -39,6 +39,7 @@ public class BloomFilterInitializer implements ApplicationRunner {
             while (true) {
                 List<Shop> batch = shopService.query()
                         .select("id")
+                        .and(w -> w.eq("status", 1).or().isNull("status"))
                         .gt("id", lastId)
                         .orderByAsc("id")
                         .last("limit " + batchSize)

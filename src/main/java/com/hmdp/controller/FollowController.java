@@ -43,4 +43,13 @@ public class FollowController {
     public Result followCommons(@PathVariable Long id){
         return followService.followCommons(id);
     }
+
+    /**
+     * 当前用户的关注列表
+     * @return
+     */
+    @GetMapping("/list")
+    public Result listMyFollows() {
+        return followService.listMyFollows();
+    }
 }

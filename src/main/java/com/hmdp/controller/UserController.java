@@ -11,26 +11,27 @@ import com.hmdp.service.IUserService;
 import com.hmdp.service.JwtBlacklistService;
 import com.hmdp.service.RefreshTokenCookieService;
 import com.hmdp.service.RefreshTokenService;
+import com.hmdp.service.UserStatsService;
 import com.hmdp.service.UvStatisticsService;
 import com.hmdp.utils.JwtService;
 import com.hmdp.utils.UserHolder;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
-import org.springframework.web.bind.annotation.GetMapping;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Pattern;
+import lombok.RequiredArgsConstructor;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.CookieValue;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.validation.annotation.Validated;
-import jakarta.validation.Valid;
-import jakarta.validation.constraints.Pattern;
 
-import lombok.RequiredArgsConstructor;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 import java.time.LocalDate;
 
 @RestController
@@ -45,13 +46,8 @@ public class UserController {
     private final RefreshTokenService refreshTokenService;
     private final RefreshTokenCookieService refreshTokenCookieService;
     private final UvStatisticsService uvStatisticsService;
+    private final UserStatsService userStatsService;
 
-    /**
-     * 生成验证码
-     *
-     * @param phone
-     * @return
-     */
     @PostMapping("code")
     public Result sendCode(
             @RequestParam("phone")
@@ -60,12 +56,6 @@ public class UserController {
         return userService.sendCode(phone, request.getRemoteAddr());
     }
 
-    /**
-     * 登录
-     *
-     * @param loginForm
-     * @return
-     */
     @PostMapping("/login")
     public Result login(
             @Valid @RequestBody LoginFormDTO loginForm,
@@ -91,11 +81,11 @@ public class UserController {
         RefreshTokenService.IssuedRefreshToken rotated =
                 refreshTokenService.rotate(refreshToken);
         User user = userService.getById(rotated.userId());
-        if (user == null) {
+        if (user == null || Integer.valueOf(0).equals(user.getStatus())) {
             refreshTokenService.revoke(rotated.token());
             refreshTokenCookieService.clear(response);
             throw new com.hmdp.exception.RefreshTokenException(
-                    "REFRESH_TOKEN_USER_MISSING", "登录用户不存在");
+                    "REFRESH_TOKEN_USER_MISSING", "登录用户不存在或已禁用");
         }
         UserDTO userDTO = BeanUtil.copyProperties(user, UserDTO.class);
         String accessToken = jwtService.createToken(userDTO);
@@ -104,12 +94,6 @@ public class UserController {
         return Result.ok(accessToken);
     }
 
-    /**
-     * 退出登录
-     *
-     * @param request
-     * @return
-     */
     @PostMapping("/logout")
     public Result logout(
             HttpServletRequest request,
@@ -134,6 +118,11 @@ public class UserController {
     @GetMapping("/me")
     public Result me() {
         return Result.ok(UserHolder.getUser());
+    }
+
+    @GetMapping("/stats")
+    public Result stats() {
+        return Result.ok(userStatsService.currentUserStats());
     }
 
     @GetMapping("/info/{id}")
@@ -164,6 +153,11 @@ public class UserController {
     @GetMapping("/sign/count")
     public Result signCount() {
         return userService.signCount();
+    }
+
+    @GetMapping("/sign/month")
+    public Result signMonthDays() {
+        return userService.signMonthDays();
     }
 
     @GetMapping("/uv/count")

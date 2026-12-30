@@ -13,7 +13,9 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
 import lombok.RequiredArgsConstructor;
+import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
 
 @Slf4j
 @Component
@@ -28,24 +30,54 @@ public class SeckillDataInitializer implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         List<SeckillVoucher> vouchers = seckillVoucherService.list();
         for (SeckillVoucher voucher : vouchers) {
+            if (voucher.getVoucherId() == null || voucher.getStock() == null) {
+                continue;
+            }
             stringRedisTemplate.opsForValue().setIfAbsent(
                     RedisConstants.SECKILL_STOCK_KEY + voucher.getVoucherId(),
                     voucher.getStock().toString());
+            if (voucher.getBeginTime() != null && voucher.getEndTime() != null) {
+                long beginMillis = voucher.getBeginTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+                long endMillis = voucher.getEndTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+                stringRedisTemplate.opsForHash().putAll(
+                        RedisConstants.SECKILL_WINDOW_KEY + voucher.getVoucherId(),
+                        Map.of(
+                                "beginTime", String.valueOf(beginMillis),
+                                "endTime", String.valueOf(endMillis)));
+            }
         }
 
-        // 使用字符串列名而不是 MyBatis-Plus Lambda 列解析。
-        // 项目使用的 MyBatis-Plus 3.4.3 在 JDK 17 下反射解析 SerializedLambda
-        // 会受到模块系统限制；字符串列名同时兼容项目目标 JDK 8 和 IDEA 的 JDK 17。
-        List<VoucherOrder> orders = voucherOrderService.query()
-                .select("user_id", "voucher_id")
-                .list();
-        for (VoucherOrder order : orders) {
-            stringRedisTemplate.opsForHash().put(
-                    RedisConstants.SECKILL_ORDER_MAP_KEY + order.getVoucherId(),
-                    order.getUserId().toString(),
-                    order.getId().toString());
+        // 使用字符串列名并按主键游标分页，避免全表一次性加载与遗漏 id 字段导致空指针。
+        long lastId = 0L;
+        final int batchSize = 1000;
+        int initializedOrders = 0;
+        while (true) {
+            List<VoucherOrder> batch = voucherOrderService.query()
+                    .select("id", "user_id", "voucher_id")
+                    .gt("id", lastId)
+                    .orderByAsc("id")
+                    .last("limit " + batchSize)
+                    .list();
+            if (batch == null || batch.isEmpty()) {
+                break;
+            }
+            for (VoucherOrder order : batch) {
+                if (order.getId() == null || order.getUserId() == null || order.getVoucherId() == null) {
+                    continue;
+                }
+                stringRedisTemplate.opsForHash().put(
+                        RedisConstants.SECKILL_ORDER_MAP_KEY + order.getVoucherId(),
+                        order.getUserId().toString(),
+                        order.getId().toString());
+                initializedOrders++;
+            }
+            Long batchLastId = batch.get(batch.size() - 1).getId();
+            if (batchLastId == null || batch.size() < batchSize) {
+                break;
+            }
+            lastId = batchLastId;
         }
         log.info("Initialized {} seckill stocks and {} order qualifications",
-                vouchers.size(), orders.size());
+                vouchers.size(), initializedOrders);
     }
 }

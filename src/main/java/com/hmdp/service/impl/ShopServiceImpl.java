@@ -99,7 +99,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop>
                 CACHE_SHOP_TTL,
                 TimeUnit.MINUTES);
 
-        if (shop == null) {
+        if (shop == null || Integer.valueOf(0).equals(shop.getStatus())) {
             return Result.fail("店铺不存在！");
         }
         return Result.ok(shop);
@@ -179,10 +179,12 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop>
             Integer typeId,
             Integer current,
             Double x,
-            Double y) {
+            Double y,
+            Double distance) {
         if (x == null || y == null) {
             Page<Shop> page = query()
                     .eq("type_id", typeId)
+                    .and(w -> w.eq("status", 1).or().isNull("status"))
                     .page(new Page<>(
                             current,
                             SystemConstants.DEFAULT_PAGE_SIZE));
@@ -197,7 +199,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop>
                 stringRedisTemplate.opsForGeo().search(
                         key,                              // Redis Key：shop:geo:{typeId}
                         GeoReference.fromCoordinate(x, y),// 查询中心的经纬度
-                        new Distance(5000),               // 搜索半径：5000 米
+                        new Distance(distance == null || distance <= 0 ? 5000D : distance), // 搜索半径（米）
                         RedisGeoCommands.GeoSearchCommandArgs
                                 .newGeoSearchArgs()
                                 .includeDistance()         // 返回店铺与中心点的距离
@@ -227,12 +229,13 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop>
         String idStr = StrUtil.join(",", ids);
         List<Shop> shops = query()
                 .in("id", ids)
+                .and(w -> w.eq("status", 1).or().isNull("status"))
                 .last("order by field(id," + idStr + ")")
                 .list();
 
         for (Shop shop : shops) {
-            Distance distance = distanceMap.get(shop.getId().toString());
-            shop.setDistance(distance.getValue());
+            Distance shopDistance = distanceMap.get(shop.getId().toString());
+            shop.setDistance(shopDistance.getValue());
         }
         return Result.ok(shops);
     }
